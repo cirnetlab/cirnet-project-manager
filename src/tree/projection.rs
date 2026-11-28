@@ -1,9 +1,38 @@
 use super::{NodeId, ResourceAvailability, TreeFilter, TreeNode};
+#[cfg(feature = "native")]
 use crate::{
-    format::{DocumentCapabilities, Error, Relationship, Resource, ResourceOwner, Result},
+    CommandOutcome, ReadContext,
+    format::{CodecRegistry, transaction::PublicationStatus},
+};
+use crate::{
+    format::{Digest, DocumentCapabilities, Error, Relationship, Resource, ResourceOwner, Result},
     project::{DocumentRepresentation, EngineeringProject, ResourceCapability},
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(feature = "native")]
+use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(feature = "native")]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// An immutable registry selection for tree observations. Select a new context when changing codecs.
+/// Its capabilities indicate container readability and available owner operations.
+/// Payload validity and execution authorization require separate owner decisions.
+#[cfg(feature = "native")]
+pub struct TreeCodecContext<'a> {
+    registry: &'a CodecRegistry,
+    pub(super) identity: u64,
+}
+
+#[cfg(feature = "native")]
+impl<'a> TreeCodecContext<'a> {
+    pub fn new(registry: &'a CodecRegistry) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            registry,
+            identity: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
 
 const CONFIGURATIONS: &str = "Configurations";
 const RESULTS: &str = "Results";
@@ -55,16 +84,74 @@ struct Group {
 
 #[derive(Debug)]
 struct Row {
+    #[cfg(feature = "native")]
     placement: Placement,
     availability: ResourceAvailability,
-    observed: Option<DocumentCapabilities>,
+    observed: Option<Inspection>,
+    content_revision: Option<Digest>,
+}
+
+#[derive(Debug)]
+struct Inspection {
+    capabilities: DocumentCapabilities,
+    codec: Option<u64>,
+}
+
+#[derive(Debug)]
+enum Scope {
+    Portable(u64),
+    Native {
+        session: u64,
+        manifest: Digest,
+        epoch: u64,
+    },
+}
+
+impl Scope {
+    fn capture(project: &EngineeringProject<'_>) -> Self {
+        match (
+            project.session(),
+            project.snapshot_revision(),
+            project.observation_epoch(),
+        ) {
+            (Some(session), Some(manifest), Some(epoch)) => Self::Native {
+                session,
+                manifest: manifest.clone(),
+                epoch,
+            },
+            _ => Self::Portable(project.view_id()),
+        }
+    }
+
+    fn can_follow(&self, project: &EngineeringProject<'_>) -> bool {
+        match self {
+            Self::Native { session, .. } => project.session() == Some(*session),
+            Self::Portable(_) => project.session().is_none(),
+        }
+    }
+
+    fn is_current(&self, project: &EngineeringProject<'_>) -> bool {
+        match self {
+            Self::Native {
+                manifest, epoch, ..
+            } => {
+                self.can_follow(project)
+                    && project.snapshot_revision() == Some(manifest)
+                    && project.observation_epoch() == Some(*epoch)
+            }
+            Self::Portable(view) => self.can_follow(project) && project.view_id() == *view,
+        }
+    }
 }
 
 /// Index of logical node memberships. File paths, titles, and relationship edges are
-/// looked up in the supplied project view. Refresh it when that manifest snapshot advances.
+/// looked up in the supplied project view. Use the matching view for queries and refresh
+/// after the view advances. Observations describe captured reads. Independent writers require a
+/// fresh read context or explicit invalidation.
 #[derive(Debug)]
 pub struct ProjectTree {
     project_id: String,
+    scope: Scope,
     hints: TreeHints,
     groups: BTreeMap<Vec<String>, Group>,
     rows: HashMap<String, Row>,
@@ -90,6 +177,7 @@ impl ProjectTree {
         let manifest = project.manifest();
         let mut tree = Self {
             project_id: manifest.project_id.clone(),
+            scope: Scope::capture(project),
             hints,
             groups: BTreeMap::from([(vec![], Group::default())]),
             rows: HashMap::with_capacity(
@@ -146,13 +234,33 @@ impl ProjectTree {
         project: &'a EngineeringProject<'a>,
         node: &NodeId,
     ) -> Option<TreeNode<'a>> {
-        if self.project_id != project.manifest().project_id {
+        self.node_for_codec(project, node, None)
+    }
+
+    /// Resolve a node with any inspection recorded for this exact codec context.
+    #[cfg(feature = "native")]
+    pub fn node_with_codec<'a>(
+        &'a self,
+        project: &'a EngineeringProject<'a>,
+        node: &NodeId,
+        codec: &TreeCodecContext<'_>,
+    ) -> Option<TreeNode<'a>> {
+        self.node_for_codec(project, node, Some(codec.identity))
+    }
+
+    pub(super) fn node_for_codec<'a>(
+        &'a self,
+        project: &'a EngineeringProject<'a>,
+        node: &NodeId,
+        codec: Option<u64>,
+    ) -> Option<TreeNode<'a>> {
+        if !self.scope.is_current(project) || self.project_id != project.manifest().project_id {
             return None;
         }
         let label = match node {
             NodeId::Project(id) if *id == self.project_id => &project.manifest().name,
             NodeId::Group(path) => self.groups.get_key_value(path)?.0.last()?,
-            NodeId::Resource(id) => return self.resource_node(project, id),
+            NodeId::Resource(id) => return self.resource_node(project, id, codec),
             _ => return None,
         };
         Some(TreeNode {
@@ -161,6 +269,7 @@ impl ProjectTree {
             representation: None,
             capability: ResourceCapability::NotApplicable,
             availability: ResourceAvailability::Unchecked,
+            content_revision: None,
             dependencies: 0,
             dependents: 0,
         })
@@ -170,6 +279,7 @@ impl ProjectTree {
         &'a self,
         project: &'a EngineeringProject<'a>,
         id: &str,
+        codec: Option<u64>,
     ) -> Option<TreeNode<'a>> {
         let row = self.rows.get(id)?;
         let resource = project.graph().get(id)?;
@@ -179,12 +289,19 @@ impl ProjectTree {
             DocumentRepresentation::NativeAsset => ResourceCapability::AssetBytes,
             DocumentRepresentation::ExternalLibrary => ResourceCapability::ExternalReference,
             DocumentRepresentation::JsonEnvelope | DocumentRepresentation::LegacyCircuitGraph => {
-                match row.observed {
+                match row
+                    .observed
+                    .as_ref()
+                    .filter(|reported| reported.codec == codec)
+                {
                     None => ResourceCapability::InspectionRequired,
-                    Some(known) if !known.structural_read && !known.domain_support => {
+                    Some(known)
+                        if !known.capabilities.structural_read
+                            && !known.capabilities.domain_support =>
+                    {
                         ResourceCapability::Unsupported
                     }
-                    Some(known) => ResourceCapability::Inspected(known),
+                    Some(known) => ResourceCapability::Inspected(known.capabilities),
                 }
             }
         };
@@ -200,6 +317,7 @@ impl ProjectTree {
             representation: Some(representation),
             capability,
             availability: row.availability,
+            content_revision: row.content_revision.as_ref(),
             dependencies,
             dependents: project.graph().incoming(id).len(),
         })
@@ -212,7 +330,7 @@ impl ProjectTree {
         query: &str,
         filter: TreeFilter<'_>,
     ) -> Vec<NodeId> {
-        if self.project_id != project.manifest().project_id {
+        if !self.scope.is_current(project) || self.project_id != project.manifest().project_id {
             return vec![];
         }
         let query = query.trim().to_lowercase();
@@ -249,8 +367,11 @@ impl ProjectTree {
             .collect()
     }
 
-    /// Incorporate presence information obtained by the caller without consulting the filesystem.
+    /// Add advisory presence metadata to a portable view. Native views need a scoped observation.
     pub fn set_availability(&mut self, id: &str, availability: ResourceAvailability) -> bool {
+        if !matches!(self.scope, Scope::Portable(_)) {
+            return false;
+        }
         let Some(row) = self.rows.get_mut(id) else {
             return false;
         };
@@ -260,17 +381,22 @@ impl ProjectTree {
             return false;
         }
         row.availability = availability;
+        if availability != ResourceAvailability::Available {
+            row.observed = None;
+        }
         true
     }
 
-    /// Update capability information after examining document bytes with the owner codec.
+    /// Add advisory capabilities from the caller to the same portable view.
     pub fn set_inspection(
         &mut self,
         project: &EngineeringProject<'_>,
         id: &str,
         capabilities: DocumentCapabilities,
     ) -> bool {
-        if self.project_id != project.manifest().project_id
+        if !matches!(self.scope, Scope::Portable(_))
+            || !self.scope.is_current(project)
+            || self.project_id != project.manifest().project_id
             || !project.graph().get(id).is_some_and(|resource| {
                 matches!(
                     EngineeringProject::representation(resource),
@@ -284,28 +410,233 @@ impl ProjectTree {
         let Some(row) = self.rows.get_mut(id) else {
             return false;
         };
-        row.observed = Some(capabilities);
+        if row.availability == ResourceAvailability::Missing {
+            return false;
+        }
+        row.observed = Some(Inspection {
+            capabilities,
+            codec: None,
+        });
         true
     }
 
-    /// Refresh changed resource IDs after a successful command. The supplied IDs must include all
-    /// changed registrations and document writes. Project configuration and result roles update
-    /// independently. Presence and codec observations for changed resources are invalidated.
-    pub fn refresh(&mut self, project: &EngineeringProject<'_>, changed: &[&str]) -> Result<()> {
-        if self.project_id != project.manifest().project_id {
+    /// Record an exact native byte revision from the current session's captured reads.
+    #[cfg(feature = "native")]
+    pub fn observe_available(
+        &mut self,
+        project: &EngineeringProject<'_>,
+        basis: &ReadContext,
+        id: &str,
+    ) -> Result<()> {
+        let revision = self.current_read(project, basis, id)?;
+        let row = self
+            .rows
+            .get_mut(id)
+            .ok_or_else(|| Error::Missing(id.into()))?;
+        if row.content_revision.as_ref() != Some(revision) {
+            row.observed = None;
+        }
+        row.availability = ResourceAvailability::Available;
+        row.content_revision = Some(revision.clone());
+        Ok(())
+    }
+
+    /// Record caller-probed absence on the current native snapshot. Absence has no byte token.
+    #[cfg(feature = "native")]
+    pub fn observe_missing(&mut self, project: &EngineeringProject<'_>, id: &str) -> bool {
+        if project.session().is_none()
+            || !self.scope.is_current(project)
+            || self.project_id != project.manifest().project_id
+        {
+            return false;
+        }
+        let Some(row) = self.rows.get_mut(id) else {
+            return false;
+        };
+        if row.availability == ResourceAvailability::External {
+            return false;
+        }
+        row.availability = ResourceAvailability::Missing;
+        row.content_revision = None;
+        row.observed = None;
+        true
+    }
+
+    /// Inspect document bytes captured in this snapshot with the selected registry.
+    /// Run the owner domain validator separately before acting on the payload.
+    #[cfg(feature = "native")]
+    pub fn observe_document(
+        &mut self,
+        project: &EngineeringProject<'_>,
+        basis: &ReadContext,
+        id: &str,
+        codec: &TreeCodecContext<'_>,
+    ) -> Result<DocumentCapabilities> {
+        let revision = self.current_read(project, basis, id)?;
+        let Some(Resource::Document(entry)) = project.graph().get(id).filter(|resource| {
+            EngineeringProject::representation(*resource)
+                != DocumentRepresentation::UnsupportedCadContainer
+        }) else {
             return Err(Error::Validation(
-                "logical tree belongs to a different project".into(),
+                "resource is not a supported document representation".into(),
+            ));
+        };
+        let snapshot = basis
+            .document(id)
+            .filter(|snapshot| &snapshot.revision == revision)
+            .ok_or_else(|| {
+                Error::Validation("a document snapshot is required for inspection".into())
+            })?;
+        let capabilities = codec
+            .registry
+            .inspect(entry, &snapshot.bytes, project.limits())?
+            .capabilities;
+        let row = self
+            .rows
+            .get_mut(id)
+            .ok_or_else(|| Error::Missing(id.into()))?;
+        row.observed = Some(Inspection {
+            capabilities,
+            codec: Some(codec.identity),
+        });
+        row.availability = ResourceAvailability::Available;
+        row.content_revision = Some(revision.clone());
+        Ok(capabilities)
+    }
+
+    #[cfg(feature = "native")]
+    fn current_read<'a>(
+        &self,
+        project: &EngineeringProject<'_>,
+        basis: &'a ReadContext,
+        id: &str,
+    ) -> Result<&'a Digest> {
+        if !self.scope.is_current(project)
+            || self.project_id != project.manifest().project_id
+            || project.session() != Some(basis.session())
+            || project.snapshot_revision() != Some(basis.manifest_revision())
+            || project.observation_epoch() != Some(basis.observation_epoch())
+        {
+            return Err(Error::Conflict("logical tree observation snapshot".into()));
+        }
+        basis
+            .resource_revision(id)
+            .filter(|_| {
+                project
+                    .graph()
+                    .get(id)
+                    .is_some_and(|resource| resource.path().is_some())
+            })
+            .ok_or_else(|| Error::Missing(id.into()))
+    }
+
+    /// Invalidate named observations in the existing snapshot. For a different view without an
+    /// authoritative outcome, rebuild membership and discard all observations.
+    pub fn refresh(&mut self, project: &EngineeringProject<'_>, changed: &[&str]) -> Result<()> {
+        self.validate_refresh(project, changed.len())?;
+        if self.scope.is_current(project) {
+            self.invalidate_observations(changed.iter().copied());
+        } else {
+            self.rebuild(project)?;
+        }
+        Ok(())
+    }
+
+    /// Apply the owning session's outcome for the current view.
+    /// A missed outcome or recovery invalidates the previous observations and rebuilds the tree.
+    #[cfg(feature = "native")]
+    pub fn refresh_outcome(
+        &mut self,
+        project: &EngineeringProject<'_>,
+        outcome: &CommandOutcome,
+    ) -> Result<()> {
+        self.validate_refresh(project, outcome.storage.resources.len())?;
+        if project.session() != Some(outcome.revision.session())
+            || project.snapshot_revision() != Some(&outcome.storage.manifest_revision)
+            || project.observation_epoch() != Some(outcome.observation_epoch())
+        {
+            return Err(Error::Conflict("logical tree outcome snapshot".into()));
+        }
+        if self.scope.is_current(project) {
+            return Ok(());
+        }
+
+        if let Scope::Native {
+            epoch, manifest, ..
+        } = &self.scope
+            && epoch.checked_add(1) == Some(outcome.observation_epoch())
+            && outcome.storage.publication == PublicationStatus::Published
+            && !outcome.storage.recovery_required
+        {
+            let affected = outcome
+                .storage
+                .resources
+                .iter()
+                .map(|resource| resource.id.as_str());
+            if &outcome.storage.manifest_revision == manifest {
+                self.invalidate_observations(affected);
+            } else {
+                self.refresh_memberships(project, affected);
+            }
+            // Keep the outcome's stamped epoch even if a concurrent recovery has since advanced it.
+            self.scope = Scope::Native {
+                session: outcome.revision.session(),
+                manifest: outcome.storage.manifest_revision.clone(),
+                epoch: outcome.observation_epoch(),
+            };
+        } else {
+            self.rebuild(project)?;
+        }
+        Ok(())
+    }
+
+    fn validate_refresh(&self, project: &EngineeringProject<'_>, count: usize) -> Result<()> {
+        if !self.scope.can_follow(project) || self.project_id != project.manifest().project_id {
+            return Err(Error::Validation(
+                "logical tree belongs to a different project session".into(),
             ));
         }
         let limit = project.limits().max_resources.saturating_mul(2);
-        if changed.len() > limit {
+        if count > limit {
             return Err(Error::Limit {
                 resource: "changed logical nodes",
                 limit: limit as u64,
             });
         }
+        Ok(())
+    }
+
+    fn rebuild(&mut self, project: &EngineeringProject<'_>) -> Result<()> {
+        if self.hints.placements.len() > project.limits().max_resources {
+            return Err(Error::Limit {
+                resource: "logical placements",
+                limit: project.limits().max_resources as u64,
+            });
+        }
+        *self = Self::build(project, std::mem::take(&mut self.hints));
+        Ok(())
+    }
+
+    fn invalidate_observations<'a>(&mut self, changed: impl IntoIterator<Item = &'a str>) {
+        for id in changed {
+            if let Some(row) = self.rows.get_mut(id) {
+                if row.availability != ResourceAvailability::External {
+                    row.availability = ResourceAvailability::Unchecked;
+                }
+                row.observed = None;
+                row.content_revision = None;
+            }
+        }
+    }
+
+    #[cfg(feature = "native")]
+    fn refresh_memberships<'a>(
+        &mut self,
+        project: &EngineeringProject<'_>,
+        changed: impl IntoIterator<Item = &'a str>,
+    ) {
         let roles = project_roles(project);
-        let mut affected: HashSet<String> = changed.iter().map(|id| (*id).to_owned()).collect();
+        let mut affected: HashSet<String> = changed.into_iter().map(str::to_owned).collect();
         for id in self.roles.keys().chain(roles.keys()) {
             if self.roles.get(id) != roles.get(id) {
                 affected.insert(id.clone());
@@ -318,7 +649,6 @@ impl ProjectTree {
                 self.insert(resource);
             }
         }
-        Ok(())
     }
 
     fn insert(&mut self, resource: Resource<'_>) {
@@ -355,13 +685,16 @@ impl ProjectTree {
         self.rows.insert(
             id.to_owned(),
             Row {
+                #[cfg(feature = "native")]
                 placement,
                 availability,
                 observed: None,
+                content_revision: None,
             },
         );
     }
 
+    #[cfg(feature = "native")]
     fn remove(&mut self, id: &str) {
         let Some(row) = self.rows.remove(id) else {
             return;

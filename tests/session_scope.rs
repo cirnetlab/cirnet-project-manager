@@ -61,3 +61,32 @@ fn save_checkpoint_remains_a_noop_without_pending_authored_changes() {
     );
     assert_eq!(session.history().count(), 1);
 }
+
+#[test]
+fn read_context_cannot_prepare_commands_in_an_identical_save_as_copy() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("original");
+    std::fs::create_dir(&root).unwrap();
+    let session = ProjectSession::create(
+        root.join("Lab.cirproj"),
+        Manifest::new("same-id", "Before", vec!["electronics".into()]),
+        Limits::default(),
+    )
+    .unwrap();
+    let basis = session.read_set(&[]).unwrap();
+    let copy = session
+        .save_as(folder.path().join("copy"), folder.path())
+        .unwrap()
+        .session;
+    assert_eq!(session.manifest().project_id, copy.manifest().project_id);
+    assert_eq!(session.content_revision(), copy.content_revision());
+    assert!(matches!(
+        copy.prepare(Command::Save, &basis),
+        Err(Error::WrongSession)
+    ));
+    assert!(matches!(
+        copy.validate_read_set(&basis),
+        Err(Error::WrongSession)
+    ));
+    assert!(session.prepare(Command::Save, &basis).is_ok());
+}

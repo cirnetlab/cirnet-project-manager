@@ -35,5 +35,34 @@ Undo thuộc các lệnh dự án hoặc lệnh chuyên ngành mô tả ý nghĩ
 Tệp còn lại do bỏ đăng ký hoặc do công bố gián đoạn cần được rà soát quyền sở
 hữu và tham chiếu hiện có trước khi dọn.
 
+## Ngữ cảnh phiên và nhân bản
+
+`ReadContext` bao bọc token Format gốc và thuộc phiên đã thu thập nó.
+Chuẩn bị lệnh, xác thực lại lượt đọc và áp dụng lô thao tác Format tường
+minh trong chính phiên đó. Khi mở hoặc tạo bản Save As, ứng dụng có phiên
+khác ngay cả khi manifest và byte giống nhau.
+
+`DuplicateDocument` sao chép envelope JSON được hỗ trợ dưới ID đăng ký
+mới. Validator đích của bên sở hữu có thể từ chối định danh bên trong.
+Dùng `DuplicateDocumentWith` cùng phép biến đổi tường minh do bên sở hữu
+cung cấp cho ID chuyên ngành và tham chiếu nội bộ. Bên sở hữu nhận đăng ký
+cũ và mới. Manager giữ phần mở rộng được bảo vệ cùng biểu diễn đã chọn,
+rồi Format xác thực byte kết quả. Có thể di chuyển tài liệu opaque nguyên byte.
+
+Dùng trực tiếp `CommandOutcome` trả về với `ProjectTree::refresh_outcome`.
+Cây giới hạn quan sát theo phiên, snapshot manifest, thế hệ thao tác, revision
+tài nguyên đã lấy và ngữ cảnh codec. Mở lại, phục hồi hoặc bỏ lỡ kết quả
+có thể cần dựng lại cây. Cập nhật quan sát khi tiến trình khác có thể đã
+thay byte. Kiểm tra và đầu ra provider mô tả điều đã quan sát, không cấp
+quyền chuyên ngành hoặc quyền thực thi. Dùng `domain_children_with_codec`
+để yêu cầu đối tượng từ provider native.
+
+Khi tạo và xuất, API có báo cáo phân biệt công bố thông thường với cảnh báo
+độ bền sau khi đặt tệp. Kiểm tra hoặc mở lại đích đã hiển thị sau cảnh báo.
+Giao dịch bị từ chối có thể để lại vùng chuẩn bị. Gọi `inspect_recovery`
+trước khi lặp lại thao tác thất bại khi cần. Manager giữ đường báo lỗi
+này để tương thích revision Format đã công bố. Format Core cũng cung
+cấp báo cáo từ chối giao dịch có kiểu riêng.
+
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: 4ab15cfeace2828f669e6c6c56b514692fd823f8b883cb629b556560ef899fd9 -->
+<!-- source-sha256: 2259727a0ed39a8ab69d6987d194e5257fd52944382ba99951b1d62cd023b5f5 -->

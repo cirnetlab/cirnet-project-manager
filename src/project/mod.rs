@@ -5,4 +5,8 @@ pub use model::{DocumentRepresentation, EngineeringProject, ResourceCapability};
 #[cfg(feature = "native")]
 mod lifecycle;
 #[cfg(feature = "native")]
-pub use lifecycle::{ImportedProject, PreparedImport, ProjectSession};
+mod read_context;
+#[cfg(feature = "native")]
+pub use lifecycle::{FilePublication, ImportedProject, PreparedImport, ProjectSession};
+#[cfg(feature = "native")]
+pub use read_context::ReadContext;

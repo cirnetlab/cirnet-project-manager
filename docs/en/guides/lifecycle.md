@@ -34,3 +34,33 @@ recovery states for an incomplete transaction or import.
 Undo belongs to the project or domain commands that model the intended
 semantics. Files left by an unregister operation or interrupted publication
 require review of ownership and current references before cleanup.
+
+## Session context and duplication
+
+A `ReadContext` wraps the original Format tokens and belongs to the
+session that captured it. Prepare commands, revalidate reads and apply
+explicit Format batches in that session. Opening or making a Save As copy
+starts a different session even when the manifest and bytes are identical.
+
+`DuplicateDocument` copies a supported JSON envelope under a new
+registry ID. The destination owner validator may reject its internal
+identities. Use `DuplicateDocumentWith` and an explicit owner transform
+for domain-level IDs and local references. The owner receives the old
+and new registrations. The manager preserves protected extensions and
+the selected representation, then Format validates the resulting bytes.
+Opaque documents can relocate byte-exactly.
+
+Use the returned `CommandOutcome` directly with `ProjectTree::refresh_outcome`.
+The tree uses session, manifest snapshot, operation epoch, captured resource
+revisions and the codec context to scope observations. Reopen, recovery or a
+missed outcome can require a rebuild. Refresh observations when another
+writer may have changed the bytes. Inspection and provider output describe
+what was observed and confer no domain or execution approval. Use
+`domain_children_with_codec` to request native provider objects.
+
+For create and export, the reported APIs distinguish ordinary publication
+from a post-install durability warning. Inspect or reopen the visible
+destination after a warning. A transaction rejection may leave staging.
+Call `inspect_recovery` before repeating a failed operation when needed.
+Manager retains this compatible error path for the published Format pin.
+Format Core also exposes a separate typed transaction rejection report.

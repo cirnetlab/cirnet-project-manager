@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+### Added
+
+- Add session-bound read contexts and owner-controlled document duplication.
+- Bind tree observations to session, resource, content and codec context.
+- Record bounded resource revisions and distinguish current artifact observations from history.
+
+### Fixed
+
+- Reject command contexts from identical working copies and invalidate stale tree observations.
+- Preserve typed publication warnings through project creation and package export.
+
 ## v0.1.0 — Development foundation
 
 ### Added

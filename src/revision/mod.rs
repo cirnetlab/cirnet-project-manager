@@ -51,12 +51,42 @@ impl RevisionRef {
 pub struct RevisionRecord {
     revision: RevisionRef,
     manifest: ContentRevision,
+    resources: Vec<ResourceRevisionRecord>,
+    resources_truncated: bool,
 }
 
 impl RevisionRecord {
     #[cfg(feature = "native")]
     pub(crate) fn new(revision: RevisionRef, manifest: ContentRevision) -> Self {
-        Self { revision, manifest }
+        Self {
+            revision,
+            manifest,
+            resources: Vec::new(),
+            resources_truncated: false,
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn published(
+        revision: RevisionRef,
+        outcome: &crate::format::transaction::TransactionOutcome,
+    ) -> Self {
+        const MAX_RECORDED_RESOURCES: usize = 32;
+        let mut record = Self::new(revision, outcome.manifest_revision.clone());
+        record
+            .resources
+            .extend(
+                outcome
+                    .resources
+                    .iter()
+                    .take(MAX_RECORDED_RESOURCES)
+                    .map(|resource| ResourceRevisionRecord {
+                        id: resource.id.clone(),
+                        content: resource.revision.clone(),
+                    }),
+            );
+        record.resources_truncated = outcome.resources.len() > MAX_RECORDED_RESOURCES;
+        record
     }
 
     pub fn revision(&self) -> &RevisionRef {
@@ -65,22 +95,44 @@ impl RevisionRecord {
     pub fn manifest_content_revision(&self) -> &ContentRevision {
         &self.manifest
     }
+
+    /// At most 32 resource records. The publication outcome supplies the entire result.
+    pub fn resource_revisions(&self) -> &[ResourceRevisionRecord] {
+        &self.resources
+    }
+    pub fn resource_revisions_truncated(&self) -> bool {
+        self.resources_truncated
+    }
 }
 
-/// An immutable locator for a registered artifact at an observed local revision.
-/// It does not grant access to the artifact or guarantee historical byte retention.
+/// A resource token returned by a local publication. A removal has no resulting token.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResourceRevisionRecord {
+    pub id: String,
+    pub content: Option<ContentRevision>,
+}
+
+/// An observation of current registered bytes. The session revision identifies the
+/// observation point. It does not identify a retained historical project snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ArtifactReference {
     revision: RevisionRef,
+    observed_manifest: ContentRevision,
     resource_id: String,
     content: ContentRevision,
 }
 
 impl ArtifactReference {
     #[cfg(feature = "native")]
-    pub(crate) fn new(revision: RevisionRef, resource_id: &str, content: ContentRevision) -> Self {
+    pub(crate) fn new(
+        revision: RevisionRef,
+        observed_manifest: ContentRevision,
+        resource_id: &str,
+        content: ContentRevision,
+    ) -> Self {
         Self {
             revision,
+            observed_manifest,
             resource_id: resource_id.into(),
             content,
         }
@@ -88,6 +140,9 @@ impl ArtifactReference {
 
     pub fn revision(&self) -> &RevisionRef {
         &self.revision
+    }
+    pub fn observed_manifest_content_revision(&self) -> &ContentRevision {
+        &self.observed_manifest
     }
     pub fn resource_id(&self) -> &str {
         &self.resource_id

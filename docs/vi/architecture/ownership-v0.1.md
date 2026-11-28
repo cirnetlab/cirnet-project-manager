@@ -42,5 +42,18 @@ năng CAD.
 Xem [bảng định tuyến quyền sở hữu của CIRNET Rules](https://github.com/cirnetlab/cirnet-rules/blob/master/vi/references/architecture-routing.md)
 và [đề xuất kiến trúc container CAD](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/vi/architecture/cad-container-proposal-v0.1.md).
 
+## Công bố vòng đời và quan sát hiện thời
+
+Lịch sử phiên ghi tối đa 256 điểm công bố cục bộ. Mỗi bản ghi giữ tối đa
+32 revision tài nguyên kết quả và cờ báo rút gọn. Kết quả giao dịch chứa
+toàn bộ danh sách tài nguyên đã thay đổi. Thao tác không làm thay đổi dữ
+liệu thì không tăng lịch sử.
+
+Tham chiếu artifact ghi byte tài nguyên quan sát hiện thời và digest
+manifest đã xác thực tại một điểm của phiên. Tiến trình ghi khác có thể
+sửa byte tài liệu trong khi digest manifest và lịch sử công bố của phiên
+quan sát giữ nguyên. Quan sát không cấp quyền truy cập và không bảo đảm
+lưu giữ byte lịch sử.
+
 <!-- source: docs/en/architecture/ownership-v0.1.md -->
-<!-- source-sha256: 7fb887e78965c1358948501aeec6807a8f026b97ba57ed4d327ae39d165049f0 -->
+<!-- source-sha256: ddaa34d804b3b24dbca80fdaa8a7363780745c4db4186436ff6ad14d6f5b6b0a -->

@@ -4,9 +4,11 @@ mod projection;
 mod provider;
 
 use crate::{
-    format::Resource,
+    format::{Digest, Resource},
     project::{DocumentRepresentation, ResourceCapability},
 };
+#[cfg(feature = "native")]
+pub use projection::TreeCodecContext;
 pub use projection::{ProjectTree, TreeHints};
 pub use provider::{DomainObject, DomainTreeNode, DomainTreeProvider};
 
@@ -36,6 +38,8 @@ pub struct TreeNode<'a> {
     pub representation: Option<DocumentRepresentation>,
     pub capability: ResourceCapability,
     pub availability: ResourceAvailability,
+    /// Exact bytes in the last local observation, when the application supplied a read context.
+    pub content_revision: Option<&'a Digest>,
     /// Number of directly referenced local or external hard dependencies.
     pub dependencies: usize,
     /// Number of incoming relationships.

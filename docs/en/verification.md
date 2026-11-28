@@ -27,3 +27,19 @@ and the shared changelog. Label each observed check `PASS`, `FAIL`,
 The [0.1.0 foundation qualification report](../history/v0.1.0-foundation-qualification.md)
 records the initial Windows and portable results, benchmark distributions and
 artifact digests.
+
+## Qualify a local Format candidate
+
+Keep the published Git pin and tracked lockfile while Format changes await
+publication. For a two-Core qualification, use a scratch copy of this
+repository and replace only the Format dependency source with the exact
+local checkout. In that scratch lockfile retain all package versions and
+remove the Format Git source line. Verify Cargo metadata resolves the local
+manifest, then run the native, portable, MSRV, WASM check and representative
+consumer against that overlay. Keep the local paths outside the tracked
+configuration. Record the source hashes, tested revisions and dependency
+identities in the qualification report.
+
+After the exact Format source is approved and available on Git, update the
+pin and regenerate the Manager lockfile. Repeat the two-Core checks with
+that published pin.

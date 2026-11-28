@@ -14,10 +14,14 @@ pub mod command;
 pub use error::{Error, Result};
 pub use project::{DocumentRepresentation, EngineeringProject, ResourceCapability};
 pub use revision::{
-    ArtifactReference, ContentRevision, RevisionRecord, RevisionRef, ServerRevisionRef,
+    ArtifactReference, ContentRevision, ResourceRevisionRecord, RevisionRecord, RevisionRef,
+    ServerRevisionRef,
 };
 
 #[cfg(feature = "native")]
-pub use command::{Command, CommandOutcome, LinkOwner, PreparedCommand, Registration};
+pub use command::{
+    Command, CommandOutcome, DuplicateRequest, DuplicateTransform, LinkOwner, PreparedCommand,
+    Registration,
+};
 #[cfg(feature = "native")]
-pub use project::{ImportedProject, PreparedImport, ProjectSession};
+pub use project::{FilePublication, ImportedProject, PreparedImport, ProjectSession, ReadContext};

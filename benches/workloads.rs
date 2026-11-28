@@ -3,9 +3,10 @@ use cirnet_project_manager::{
     format::{
         AssetEntry, CodecKey, CodecRegistration, CodecRegistry, Document, DocumentEntry,
         DocumentKind, EnvelopeVersion, Limits, Manifest, ProjectPath,
+        package::Compression,
         transaction::{PublicationStatus, TransactionOutcome},
     },
-    tree::ProjectTree,
+    tree::{ProjectTree, TreeFilter},
 };
 use serde_json::json;
 use std::{
@@ -18,6 +19,7 @@ use std::{
 
 const SAMPLES: usize = 12;
 const LOOKUPS: usize = 100_000;
+const TRANSFER_SAMPLES: usize = 4;
 
 fn main() {
     let scratch = tempfile::tempdir().expect("benchmark directory");
@@ -27,6 +29,7 @@ fn main() {
         SAMPLES,
         std::thread::available_parallelism().map_or(1, usize::from),
     );
+    println!("Stored package export and Save As: {TRANSFER_SAMPLES} samples after one warm-up.");
     for (docs, asset_mib) in [(20, 1), (200, 8), (1_000, 32)] {
         run(scratch.path(), docs, asset_mib);
     }
@@ -72,6 +75,12 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
         measure(&mut times.document_read, record, || {
             session.read_document(id).unwrap()
         });
+        measure(&mut times.search, record, || {
+            tree.search(&view, "resource", TreeFilter::default())
+        });
+        measure(&mut times.buffered_read_set, record, || {
+            session.read_set(&[id, "model-data"]).unwrap()
+        });
         let saves = session.read_set(&[id]).unwrap();
         let change = Document::new(
             &entry,
@@ -79,7 +88,7 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
         )
         .to_bytes(&limits)
         .unwrap();
-        measure(&mut times.document_save, record, || {
+        let saved = measure(&mut times.document_save, record, || {
             let command = session
                 .prepare(
                     Command::SaveDocument {
@@ -89,12 +98,16 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
                     &saves,
                 )
                 .unwrap();
-            assert_published(session.execute(command, &registry).unwrap().storage);
+            let outcome = session.execute(command, &registry).unwrap();
+            assert_published(&outcome.storage);
+            outcome
         });
 
+        tree.refresh_outcome(&session.view().unwrap(), &saved)
+            .unwrap();
         let rename = session.read_set(&[id]).unwrap();
         let title = format!("Updated {trial}");
-        measure(&mut times.metadata_rename, record, || {
+        let renamed = measure(&mut times.metadata_rename, record, || {
             let command = session
                 .prepare(
                     Command::RenameDocument {
@@ -104,12 +117,34 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
                     &rename,
                 )
                 .unwrap();
-            assert_published(session.execute(command, &registry).unwrap().storage);
+            let outcome = session.execute(command, &registry).unwrap();
+            assert_published(&outcome.storage);
+            outcome
         });
+        let start = Instant::now();
         let view = session.view().unwrap();
         measure(&mut times.tree_refresh, record, || {
-            tree.refresh(&view, &[id]).unwrap();
+            tree.refresh_outcome(&view, &renamed).unwrap();
         });
+        if record {
+            times
+                .tree_refresh_total
+                .push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        if trial <= TRANSFER_SAMPLES {
+            let bundle = scratch.join(format!("{docs}-export-{trial}.cirpkg"));
+            measure(&mut times.export, record, || {
+                session
+                    .export_package(&bundle, Compression::Stored)
+                    .unwrap();
+            });
+            let destination = scratch.join(format!("{docs}-copy-{trial}"));
+            measure(&mut times.save_as, record, || {
+                let copy = session.save_as(&destination, scratch).unwrap();
+                assert!(copy.warning.is_none());
+                black_box(copy.session)
+            });
+        }
     }
 
     println!(
@@ -127,7 +162,12 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
         ("Lazy document read", times.document_read),
         ("Single-document save", times.document_save),
         ("Metadata rename commit", times.metadata_rename),
+        ("Search logical resource labels", times.search),
+        ("Buffered read set", times.buffered_read_set),
         ("Refresh one tree resource", times.tree_refresh),
+        ("Graph plus tree refresh", times.tree_refresh_total),
+        ("Stored package export", times.export),
+        ("Save As", times.save_as),
     ] {
         summary(label, values);
     }
@@ -179,7 +219,7 @@ fn fixture(scratch: &Path, docs: usize, asset_mib: usize, limits: Limits) -> Pat
     path
 }
 
-fn assert_published(outcome: TransactionOutcome) {
+fn assert_published(outcome: &TransactionOutcome) {
     assert_eq!(outcome.publication, PublicationStatus::Published);
     assert!(outcome.completion_error.is_none());
     assert!(!outcome.recovery_required);
@@ -194,16 +234,21 @@ struct Samples {
     document_save: Vec<f64>,
     metadata_rename: Vec<f64>,
     tree_refresh: Vec<f64>,
+    tree_refresh_total: Vec<f64>,
+    search: Vec<f64>,
+    buffered_read_set: Vec<f64>,
+    export: Vec<f64>,
+    save_as: Vec<f64>,
 }
 
-fn measure<T>(samples: &mut Vec<f64>, record: bool, task: impl FnOnce() -> T) {
+fn measure<T>(samples: &mut Vec<f64>, record: bool, task: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let measured = black_box(task());
     let milliseconds = start.elapsed().as_secs_f64() * 1000.0;
-    drop(measured);
     if record {
         samples.push(milliseconds);
     }
+    measured
 }
 
 fn summary(name: &str, mut samples: Vec<f64>) {

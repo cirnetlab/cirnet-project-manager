@@ -1,11 +1,14 @@
 //! Command preparation translates lifecycle intent into a checked Format Core change set.
 
+mod duplicate;
+pub use duplicate::{DuplicateRequest, DuplicateTransform};
+
 use crate::{
-    Error, ProjectSession, Result, RevisionRef,
+    Error, ProjectSession, ReadContext, Result, RevisionRef,
     format::{
-        AssetEntry, DocumentEntry, DocumentRead, ExternalLibrary, Link, Manifest, ProjectPath,
-        Resource, decode_document,
-        transaction::{ChangeSet, ResourceWrite, TransactionOutcome, ValidatedReadSet, WriteMode},
+        AssetEntry, CodecRegistry, DocumentEntry, ExternalLibrary, Link, Manifest, ProjectPath,
+        Resource,
+        transaction::{ChangeSet, ResourceWrite, TransactionOutcome, WriteMode},
     },
 };
 use std::io::{Cursor, Read};
@@ -72,6 +75,12 @@ pub enum Command<'a> {
         path: ProjectPath,
         title: Option<String>,
     },
+    /// Duplicate using the domain owner's explicit payload transformation.
+    DuplicateDocumentWith {
+        request: DuplicateRequest,
+        registry: &'a CodecRegistry,
+        transform: DuplicateTransform,
+    },
     /// Unregister a resource. The previous physical file remains available.
     Remove {
         id: String,
@@ -97,19 +106,27 @@ pub struct PreparedCommand<'a> {
 pub struct CommandOutcome {
     pub revision: RevisionRef,
     pub storage: TransactionOutcome,
+    pub(crate) observation_epoch: u64,
+}
+
+impl CommandOutcome {
+    pub fn observation_epoch(&self) -> u64 {
+        self.observation_epoch
+    }
 }
 
 pub(crate) fn prepare<'a>(
     project: &ProjectSession,
     command: Command<'a>,
-    basis: &ValidatedReadSet,
+    basis: &'a ReadContext,
 ) -> Result<PreparedCommand<'a>> {
+    project.check_read_context(basis)?;
     let revision = basis.manifest_revision().clone();
     if &revision != project.content_revision() {
         return Err(crate::format::Error::Conflict("manifest revision".into()).into());
     }
     let mut changes = ChangeSet::new(revision);
-    changes.include_read_set(basis)?;
+    changes.include_read_set(basis.tokens())?;
     let current = project.manifest();
     match command {
         Command::Save => {}
@@ -173,7 +190,7 @@ pub(crate) fn prepare<'a>(
                         .ok_or_else(|| Error::MissingSnapshot(id.clone()))?;
                     let index = document_index(&next, &id)?;
                     next.documents[index].path = path.clone();
-                    Box::new(Cursor::new(snapshot.bytes.clone()))
+                    Box::new(Cursor::new(snapshot.bytes.as_slice()))
                 }
                 Resource::Asset(_) => {
                     let asset = next
@@ -195,28 +212,23 @@ pub(crate) fn prepare<'a>(
             path,
             title,
         } => {
-            require_envelope_path(&path, &id)?;
-            let source_entry = document(current, &source)?;
-            require_envelope_path(&source_entry.path, &source)?;
-            let snapshot = basis
-                .document(&source)
-                .ok_or_else(|| Error::MissingSnapshot(source.clone()))?;
-            let DocumentRead::Envelope(mut envelope) =
-                decode_document(source_entry, &snapshot.bytes, project.limits())?
-            else {
-                return Err(Error::UnsupportedRepresentation(source));
+            let request = DuplicateRequest {
+                source,
+                id,
+                path,
+                title,
             };
-            let mut entry = source_entry.clone();
-            entry.id = id;
-            entry.path = path;
-            entry.title = title;
-            envelope.id.clone_from(&entry.id);
-            let bytes = Box::new(Cursor::new(envelope.to_bytes(project.limits())?));
-            register(
-                &mut changes,
-                current,
-                [Registration::Document { entry, bytes }],
-            )?;
+            let entry = duplicate::registration(project, basis, request, None)?;
+            register(&mut changes, current, [entry])?;
+        }
+        Command::DuplicateDocumentWith {
+            request,
+            registry,
+            transform,
+        } => {
+            let entry =
+                duplicate::registration(project, basis, request, Some((registry, transform)))?;
+            register(&mut changes, current, [entry])?;
         }
         Command::Remove { id } => {
             let view = project.view()?;
@@ -314,10 +326,7 @@ fn links(manifest: &mut Manifest, owner: LinkOwner) -> Result<&mut Vec<Link>> {
 }
 
 fn require_envelope_path(path: &ProjectPath, id: &str) -> Result<()> {
-    if path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("circad"))
-    {
+    if crate::project::model::is_reserved_cad_path(path) {
         return Err(Error::UnsupportedRepresentation(id.into()));
     }
     Ok(())

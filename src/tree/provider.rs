@@ -1,4 +1,6 @@
-use super::{NodeId, ProjectTree};
+#[cfg(feature = "native")]
+use super::TreeCodecContext;
+use super::{NodeId, ProjectTree, ResourceAvailability};
 use crate::{
     format::{DocumentEntry, Error, Resource, Result},
     project::{EngineeringProject, ResourceCapability},
@@ -33,11 +35,38 @@ pub trait DomainTreeProvider {
 }
 
 impl ProjectTree {
-    /// Ask a domain owner for one child level. Object IDs never become project registrations.
+    /// Ask a trusted domain owner for one child level of a portable view. Use
+    /// domain_children_with_codec for a native session. Object IDs stay with the owner.
     pub fn domain_children(
         &self,
         project: &EngineeringProject<'_>,
         node: &NodeId,
+        provider: &dyn DomainTreeProvider,
+    ) -> Result<Vec<DomainTreeNode>> {
+        if project.session().is_some() {
+            return Ok(vec![]);
+        }
+        self.project_domain_children(project, node, None, provider)
+    }
+
+    /// Require a current inspection with an available domain validator before requesting objects.
+    /// The owner still validates the data. The registered validator alone only indicates support.
+    #[cfg(feature = "native")]
+    pub fn domain_children_with_codec(
+        &self,
+        project: &EngineeringProject<'_>,
+        node: &NodeId,
+        codec: &TreeCodecContext<'_>,
+        provider: &dyn DomainTreeProvider,
+    ) -> Result<Vec<DomainTreeNode>> {
+        self.project_domain_children(project, node, Some(codec.identity), provider)
+    }
+
+    fn project_domain_children(
+        &self,
+        project: &EngineeringProject<'_>,
+        node: &NodeId,
+        codec: Option<u64>,
         provider: &dyn DomainTreeProvider,
     ) -> Result<Vec<DomainTreeNode>> {
         let (id, parent) = match node {
@@ -45,13 +74,20 @@ impl ProjectTree {
             NodeId::DomainObject { resource, key } => (resource, Some(key.as_str())),
             _ => return Ok(vec![]),
         };
-        let Some(resource_node) = self.node(project, &NodeId::Resource(id.clone())) else {
+        let Some(resource_node) =
+            self.node_for_codec(project, &NodeId::Resource(id.clone()), codec)
+        else {
             return Ok(vec![]);
         };
         let Some(Resource::Document(document)) = resource_node.resource else {
             return Ok(vec![]);
         };
-        if resource_node.capability == ResourceCapability::Unsupported {
+        if resource_node.capability == ResourceCapability::Unsupported
+            || resource_node.availability == ResourceAvailability::Missing
+            || (codec.is_some()
+                && !matches!(resource_node.capability, ResourceCapability::Inspected(capabilities)
+                    if capabilities.structural_read && capabilities.domain_support))
+        {
             return Ok(vec![]);
         }
 

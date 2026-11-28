@@ -28,5 +28,20 @@ kết đã đổi và changelog dùng chung. Gắn nhãn `PASS`, `FAIL`, `NOT_RU
 [Báo cáo kiểm chứng nền tảng 0.1.0](../history/v0.1.0-foundation-qualification.md)
 ghi kết quả Windows và portable ban đầu, phân bố benchmark và digest artifact.
 
+## Kiểm chứng ứng viên Format cục bộ
+
+Giữ revision Git đã công bố và lockfile đang theo dõi trong lúc thay đổi
+Format chờ công bố. Để kiểm chứng hai Core, dùng bản sao tạm của kho mã
+này và chỉ thay nguồn dependency Format bằng đúng checkout cục bộ.
+Trong lockfile tạm, giữ các phiên bản gói và bỏ dòng nguồn Git của Format.
+Xác minh Cargo metadata trỏ tới manifest cục bộ rồi chạy native, portable,
+MSRV, kiểm tra WASM và consumer đại diện với cấu hình đó. Để đường dẫn cục
+bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dependency
+đã kiểm tra vào báo cáo kiểm chứng.
+
+Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
+được ghim và tạo lại lockfile Manager. Lặp lại kiểm tra hai Core với
+revision đã công bố.
+
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 6219bae1d68cb13c841e4396d3f760182f85b88b4ea63e66d2a425b1c41daa9f -->
+<!-- source-sha256: 4ec85a17eb288fc4da802be663481b0162adb5329bcc756a7cb084281726218e -->

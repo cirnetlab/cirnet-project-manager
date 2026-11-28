@@ -1,13 +1,13 @@
 use cirnet_project_manager::{
-    Command, CommandOutcome, Error as ManagerError, LinkOwner, ProjectSession, Registration,
-    ResourceCapability,
+    Command, CommandOutcome, DuplicateRequest, Error as ManagerError, FilePublication, LinkOwner,
+    ProjectSession, Registration, ResourceCapability,
     format::{
         AssetEntry, CodecKey, CodecRegistration, CodecRegistry, Digest, Document, DocumentEntry,
         DocumentKind, EnvelopeVersion, Error, Limits, Link, Manifest, ProjectPath, Relationship,
         package::{Compression, MANIFEST_ENTRY, PackageDestinationState, PackagePublishError},
         transaction::{ChangeSet, PublicationStatus, RecoveryState, ResourceWrite, WriteMode},
     },
-    tree::{NodeId, ProjectTree, TreeFilter},
+    tree::{NodeId, ProjectTree, TreeCodecContext, TreeFilter},
 };
 use serde_json::{Value, json};
 use std::{
@@ -46,7 +46,10 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         vec!["electronics".into()],
     );
     manifest.documents.push(unknown.clone());
-    let mut session = ProjectSession::create(&file, manifest, limits)?;
+    let mut session = match ProjectSession::create_reported(&file, manifest, limits)? {
+        FilePublication::Published(session) => session,
+        FilePublication::DurabilityUncertain(warning) => return Err(warning.into()),
+    };
 
     let evidence = asset_entry("evidence", "assets/results.bin")?;
     let cad = asset_entry("candidate-cad", "assets/model.circad")?;
@@ -60,7 +63,13 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         SCHEMA,
         vec![dependency.clone()],
     )?;
-    let mut authored = Document::new(&entry, json!({"revision": 1}));
+    let mut authored = Document::new(
+        &entry,
+        json!({
+            "revision": 1, "owner_id": "drawing", "local_ref": "drawing",
+            "unknown_owner_value": "drawing",
+        }),
+    );
     authored
         .extensions
         .insert("qualification.keep".into(), json!(["owner", 21]));
@@ -94,6 +103,20 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     assert_eq!(artifact.resource_id(), "evidence");
     assert_eq!(artifact.revision(), session.revision());
     assert_eq!(artifact.content_revision(), &Digest::of(EVIDENCE));
+    assert_eq!(
+        artifact.observed_manifest_content_revision(),
+        session.content_revision()
+    );
+    assert!(
+        session
+            .history()
+            .next_back()
+            .unwrap()
+            .resource_revisions()
+            .iter()
+            .any(|item| item.id == "evidence"
+                && item.content.as_ref() == Some(&Digest::of(EVIDENCE)))
+    );
     let no_change = perform(&mut session, Command::Save, &[], &codecs)?;
     assert_eq!(no_change.storage.publication, PublicationStatus::Unchanged);
     assert_eq!(no_change.revision, created.revision);
@@ -120,7 +143,15 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         .node(&view, &cad_node)
         .ok_or("missing CAD projection")?;
     assert_eq!(cad_projection.capability, ResourceCapability::Unsupported);
-    let known = session.inspect_document("drawing", &codecs)?;
+    let tree_codecs = TreeCodecContext::new(&codecs);
+    let observed_read = session.read_set(&["drawing"])?;
+    let known = tree.observe_document(&view, &observed_read, "drawing", &tree_codecs)?;
+    assert_eq!(
+        tree.node_with_codec(&view, &drawing_node, &tree_codecs)
+            .unwrap()
+            .capability,
+        ResourceCapability::Inspected(known),
+    );
     assert!(known.domain_support && known.writable);
     let unknown_capability = session.inspect_document("unavailable", &codecs)?;
     assert!(unknown_capability.byte_preservation && !unknown_capability.writable);
@@ -153,6 +184,18 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         saved.storage.resources[0].revision.as_ref(),
         Some(&Digest::of(&edited))
     );
+    let view = session.view()?;
+    tree.refresh_outcome(&view, &saved)?;
+    assert_eq!(
+        tree.node_with_codec(&view, &drawing_node, &tree_codecs)
+            .unwrap()
+            .capability,
+        ResourceCapability::InspectionRequired,
+    );
+    assert!(
+        tree.observe_document(&view, &observed_read, "drawing", &tree_codecs)
+            .is_err()
+    );
     assert!(matches!(
         stale.validate_read_set(&old),
         Err(ManagerError::Format(Error::Conflict(_)))
@@ -162,8 +205,19 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         Err(ManagerError::Format(Error::Conflict(_)))
     ));
     assert_eq!(stale.read_document("drawing")?.bytes, edited);
+    let observed = stale.artifact_reference("drawing")?;
+    assert_eq!(observed.revision().sequence(), 0);
+    assert_eq!(observed.content_revision(), &Digest::of(&edited));
+    assert!(
+        stale
+            .history()
+            .next_back()
+            .unwrap()
+            .resource_revisions()
+            .is_empty()
+    );
 
-    perform(
+    let renamed = perform(
         &mut session,
         Command::RenameDocument {
             id: "drawing".into(),
@@ -172,8 +226,9 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         &["drawing", "evidence"],
         &codecs,
     )?;
+    tree.refresh_outcome(&session.view()?, &renamed)?;
     let destination = ProjectPath::new("documents/Relocated.cirsch")?;
-    perform(
+    let relocated = perform(
         &mut session,
         Command::Relocate {
             id: "drawing".into(),
@@ -183,7 +238,16 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         &codecs,
     )?;
     let view = session.view()?;
-    tree.refresh(&view, &["drawing"])?;
+    tree.refresh_outcome(&view, &relocated)?;
+    let rebuilt = ProjectTree::new(&view);
+    assert_eq!(
+        tree.children(&tree.root()),
+        rebuilt.children(&rebuilt.root())
+    );
+    assert_eq!(
+        tree.search(&view, "updated", TreeFilter::default()),
+        rebuilt.search(&view, "updated", TreeFilter::default()),
+    );
     assert!(
         tree.search(&view, "updated", TreeFilter::default())
             .contains(&drawing_node)
@@ -196,6 +260,29 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     assert!(working.join(entry.path.as_path()).is_file());
 
     qualify_duplicate_and_removal(&mut session, &dependency, &codecs)?;
+    let root_link = Link {
+        relationship: Relationship::Dependency,
+        target: "drawing".into(),
+    };
+    perform(
+        &mut session,
+        Command::Attach {
+            owner: LinkOwner::Project,
+            link: root_link.clone(),
+        },
+        &["drawing", "evidence"],
+        &codecs,
+    )?;
+    assert!(session.manifest().links.contains(&root_link));
+    perform(
+        &mut session,
+        Command::Detach {
+            owner: LinkOwner::Project,
+            link: root_link,
+        },
+        &["drawing", "evidence"],
+        &codecs,
+    )?;
     let future_path = ProjectPath::new("documents/Future-relocated.cirsch")?;
     perform(
         &mut session,
@@ -210,7 +297,20 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     qualify_recovery(&mut session, &file, &codecs)?;
 
     let archive = directory.join("Lab.cirpkg");
-    session.export_package(&archive, Compression::Deflate)?;
+    let cancelled_export = directory.join("cancelled.cirpkg");
+    assert!(matches!(
+        session.export_package_reported(&cancelled_export, Compression::Deflate, |_| {
+            ControlFlow::Break(())
+        }),
+        Err(ManagerError::Format(Error::Cancelled))
+    ));
+    assert!(!cancelled_export.exists());
+    match session.export_package_reported(&archive, Compression::Deflate, |_| {
+        ControlFlow::Continue(())
+    })? {
+        FilePublication::Published(()) => {}
+        FilePublication::DurabilityUncertain(warning) => return Err(warning.into()),
+    }
     assert_eq!(
         &ProjectSession::inspect_package(File::open(&archive)?, limits)?,
         session.manifest()
@@ -306,13 +406,16 @@ fn test_owner() -> cirnet_project_manager::format::Result<CodecRegistry> {
             envelope_version: EnvelopeVersion::V1,
             schema_version: SCHEMA.into(),
         },
-        validate: |_, bytes| {
+        validate: |entry, bytes| {
             let value: Value = serde_json::from_slice(bytes)?;
-            if value["payload"]["revision"].is_i64() {
+            if value["payload"]["revision"].is_i64()
+                && value["payload"]["owner_id"] == entry.id
+                && value["payload"]["local_ref"] == entry.id
+            {
                 Ok(())
             } else {
                 Err(Error::Validation(
-                    "test-only owner expects integer revision".into(),
+                    "test-only owner requires a revision and matching nested identities".into(),
                 ))
             }
         },
@@ -333,13 +436,51 @@ fn qualify_duplicate_and_removal(
         Err(ManagerError::Referenced(id)) if id == "evidence"
     ));
     let duplicate_path = ProjectPath::new("documents/Copy.cirsch")?;
-    perform(
-        session,
+    let read = session.read_set(&["drawing", "evidence"])?;
+    let generic = session.prepare(
         Command::DuplicateDocument {
             source: "drawing".into(),
             id: "copy".into(),
             path: duplicate_path.clone(),
-            title: Some("Duplicate drawing".into()),
+            title: None,
+        },
+        &read,
+    )?;
+    assert!(matches!(
+        session.execute(generic, codecs),
+        Err(ManagerError::Format(Error::Validation(_)))
+    ));
+    assert!(!session.root().join(duplicate_path.as_path()).exists());
+    let new_target = || DuplicateRequest {
+        source: "drawing".into(),
+        id: "copy".into(),
+        path: duplicate_path.clone(),
+        title: Some("Duplicate drawing".into()),
+    };
+    assert!(matches!(
+        session.prepare(
+            Command::DuplicateDocumentWith {
+                request: new_target(),
+                registry: codecs,
+                transform: |_, _, draft| {
+                    draft.extensions.clear();
+                    Ok(())
+                },
+            },
+            &read
+        ),
+        Err(ManagerError::Format(Error::Validation(_)))
+    ));
+    perform(
+        session,
+        Command::DuplicateDocumentWith {
+            request: new_target(),
+            registry: codecs,
+            transform: |_, target, draft| {
+                draft.payload["owner_id"] = json!(&target.id);
+                draft.payload["local_ref"] = json!(&target.id);
+                Ok(())
+            },
         },
         &["drawing", "evidence"],
         codecs,
@@ -348,6 +489,9 @@ fn qualify_duplicate_and_removal(
     let document: Value = serde_json::from_slice(&copy.bytes)?;
     assert_eq!(document["id"], "copy");
     assert_eq!(document["payload"]["revision"], 2);
+    assert_eq!(document["payload"]["owner_id"], "copy");
+    assert_eq!(document["payload"]["local_ref"], "copy");
+    assert_eq!(document["payload"]["unknown_owner_value"], "drawing");
     assert_eq!(
         document["extensions"]["qualification.keep"],
         json!(["owner", 21])
@@ -409,7 +553,7 @@ fn qualify_recovery(
     ));
     batch.set_manifest(manifest);
     assert!(matches!(
-        session.apply_changes(batch, codecs),
+        session.apply_changes(batch, &basis, codecs),
         Err(ManagerError::Format(Error::Conflict(_)))
     ));
 

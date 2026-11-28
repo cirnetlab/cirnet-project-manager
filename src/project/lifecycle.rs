@@ -1,4 +1,4 @@
-use super::EngineeringProject;
+use super::{EngineeringProject, ReadContext, model::is_reserved_cad_path};
 use crate::{
     ArtifactReference, Command, CommandOutcome, ContentRevision, Error, PreparedCommand, Result,
     RevisionRecord, RevisionRef, command,
@@ -10,7 +10,7 @@ use crate::{
         },
         storage::{Project, Snapshot},
         transaction::{
-            ChangeSet, PublicationStatus, RecoveryReport, RecoveryState, ValidatedReadSet,
+            ChangeSet, DurabilityStatus, PublicationStatus, RecoveryReport, RecoveryState,
         },
     },
 };
@@ -33,11 +33,21 @@ pub struct ProjectSession {
     storage: Project,
     revision: RevisionRef,
     history: VecDeque<RevisionRecord>,
+    observation_epoch: AtomicU64,
 }
 
 impl ProjectSession {
     pub fn create(path: impl AsRef<Path>, manifest: Manifest, limits: Limits) -> Result<Self> {
         Ok(Self::from_storage(Project::create(path, manifest, limits)?))
+    }
+
+    /// Report whether create installed the manifest before a durability warning.
+    pub fn create_reported(
+        path: impl AsRef<Path>,
+        manifest: Manifest,
+        limits: Limits,
+    ) -> Result<FilePublication<Self>> {
+        report_file_publication(Self::create(path, manifest, limits))
     }
 
     pub fn open(path: impl AsRef<Path>, limits: Limits) -> Result<Self> {
@@ -57,6 +67,7 @@ impl ProjectSession {
             storage,
             revision,
             history,
+            observation_epoch: AtomicU64::new(0),
         }
     }
 
@@ -86,8 +97,18 @@ impl ProjectSession {
         self.revision
     }
 
+    pub fn tree_epoch(&self) -> u64 {
+        self.observation_epoch.load(Ordering::Relaxed)
+    }
+
     pub fn view(&self) -> Result<EngineeringProject<'_>> {
-        Ok(EngineeringProject::new(self.manifest(), self.limits())?)
+        Ok(
+            EngineeringProject::new(self.manifest(), self.limits())?.in_session(
+                self.revision.session(),
+                self.content_revision(),
+                &self.observation_epoch,
+            ),
+        )
     }
 
     pub fn read_document(&self, id: &str) -> Result<Snapshot> {
@@ -107,11 +128,7 @@ impl ProjectSession {
             .iter()
             .find(|entry| entry.id == id)
             .ok_or_else(|| Error::NotDocument(id.into()))?;
-        if entry
-            .path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("circad"))
-        {
+        if is_reserved_cad_path(&entry.path) {
             return Err(Error::UnsupportedRepresentation(id.into()));
         }
         let snapshot = self.storage.read_document(id)?;
@@ -124,12 +141,28 @@ impl ProjectSession {
         Ok(self.storage.open_asset(id)?)
     }
 
-    pub fn read_set(&self, ids: &[&str]) -> Result<ValidatedReadSet> {
-        Ok(self.storage.read_set(ids)?)
+    pub fn read_set(&self, ids: &[&str]) -> Result<ReadContext> {
+        let epoch = self.tree_epoch();
+        let tokens = self.storage.read_set(ids)?;
+        if epoch != self.tree_epoch() {
+            return Err(crate::format::Error::Conflict(
+                "session changed during read capture".into(),
+            )
+            .into());
+        }
+        Ok(ReadContext::new(self.revision.session(), epoch, tokens))
     }
 
-    pub fn validate_read_set(&self, set: &ValidatedReadSet) -> Result<()> {
-        Ok(self.storage.validate_read_set(set)?)
+    pub fn validate_read_set(&self, set: &ReadContext) -> Result<()> {
+        self.check_read_context(set)?;
+        Ok(self.storage.validate_read_set(set.tokens())?)
+    }
+
+    pub(crate) fn check_read_context(&self, set: &ReadContext) -> Result<()> {
+        if set.session() != self.revision.session() {
+            return Err(Error::WrongSession);
+        }
+        Ok(())
     }
 
     /// An artifact reference observes an exact byte token and this session's current revision.
@@ -140,6 +173,7 @@ impl ProjectSession {
             .ok_or_else(|| crate::format::Error::Missing(id.into()))?;
         Ok(ArtifactReference::new(
             self.revision.clone(),
+            set.manifest_revision().clone(),
             id,
             content.clone(),
         ))
@@ -148,7 +182,7 @@ impl ProjectSession {
     pub fn prepare<'a>(
         &self,
         command: Command<'a>,
-        basis: &ValidatedReadSet,
+        basis: &'a ReadContext,
     ) -> Result<PreparedCommand<'a>> {
         command::prepare(self, command, basis)
     }
@@ -161,11 +195,22 @@ impl ProjectSession {
         if command.session != self.revision.session() {
             return Err(Error::WrongSession);
         }
-        self.apply_changes(command.changes, registry)
+        self.apply_storage(command.changes, registry)
     }
 
-    /// Execute an externally prepared Format Core batch without bypassing its write policy.
+    /// Apply a Format batch in the originating session and recheck its captured tokens.
     pub fn apply_changes<R: Read>(
+        &mut self,
+        mut changes: ChangeSet<R>,
+        basis: &ReadContext,
+        registry: &CodecRegistry,
+    ) -> Result<CommandOutcome> {
+        self.check_read_context(basis)?;
+        changes.include_read_set(basis.tokens())?;
+        self.apply_storage(changes, registry)
+    }
+
+    fn apply_storage<R: Read>(
         &mut self,
         changes: ChangeSet<R>,
         registry: &CodecRegistry,
@@ -174,16 +219,16 @@ impl ProjectSession {
         let storage = self.storage.apply_with_outcome(changes, registry)?;
         if storage.publication == PublicationStatus::Published {
             self.revision = next;
+            self.observation_epoch.fetch_add(1, Ordering::Relaxed);
             if self.history.len() == HISTORY_LIMIT {
                 self.history.pop_front();
             }
-            self.history.push_back(RevisionRecord::new(
-                self.revision.clone(),
-                storage.manifest_revision.clone(),
-            ));
+            self.history
+                .push_back(RevisionRecord::published(self.revision.clone(), &storage));
         }
         Ok(CommandOutcome {
             revision: self.revision.clone(),
+            observation_epoch: self.tree_epoch(),
             storage,
         })
     }
@@ -193,11 +238,27 @@ impl ProjectSession {
     }
 
     pub fn recover(&self) -> Result<RecoveryReport> {
-        Ok(self.storage.recover()?)
+        self.observation_epoch.fetch_add(1, Ordering::Relaxed);
+        let result = self.storage.recover();
+        self.observation_epoch.fetch_add(1, Ordering::Relaxed);
+        Ok(result?)
     }
 
     pub fn export_package(&self, path: impl AsRef<Path>, compression: Compression) -> Result<()> {
         Ok(package::export_file(path, &self.storage, compression)?)
+    }
+
+    /// A durability warning means the output is visible. Inspect it before retrying.
+    pub fn export_package_reported(
+        &self,
+        path: impl AsRef<Path>,
+        compression: Compression,
+        progress: impl FnMut(PackageProgress<'_>) -> Cancel,
+    ) -> Result<FilePublication<()>> {
+        report_file_publication(
+            package::export_file_with_progress(path, &self.storage, compression, progress)
+                .map_err(Error::from),
+        )
     }
 
     pub fn inspect_package(reader: impl Read + Seek, limits: Limits) -> Result<Manifest> {
@@ -245,6 +306,33 @@ impl ProjectSession {
             })?;
         let mut import = Self::verify_import(archive, scratch_parent, *self.limits())?;
         Ok(import.publish(destination, |_| ControlFlow::Continue(()))?)
+    }
+}
+
+/// Visible file publication through the pinned Format API.
+pub enum FilePublication<T> {
+    Published(T),
+    /// The destination is visible. Reopen it before retrying.
+    DurabilityUncertain(crate::format::Error),
+}
+
+impl<T> FilePublication<T> {
+    pub fn durability(&self) -> DurabilityStatus {
+        match self {
+            Self::DurabilityUncertain(_) => DurabilityStatus::Uncertain,
+            Self::Published(_) if cfg!(unix) => DurabilityStatus::Confirmed,
+            Self::Published(_) => DurabilityStatus::PlatformLimited,
+        }
+    }
+}
+
+fn report_file_publication<T>(result: Result<T>) -> Result<FilePublication<T>> {
+    match result {
+        Ok(value) => Ok(FilePublication::Published(value)),
+        Err(Error::Format(error @ crate::format::Error::Durability { .. })) => {
+            Ok(FilePublication::DurabilityUncertain(error))
+        }
+        Err(error) => Err(error),
     }
 }
 

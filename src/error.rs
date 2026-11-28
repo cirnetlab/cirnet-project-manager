@@ -25,7 +25,7 @@ pub enum Error {
     MissingSnapshot(String),
     #[error("{0} does not support this document operation")]
     UnsupportedRepresentation(String),
-    #[error("the prepared command belongs to a different project session")]
+    #[error("the command or read context belongs to a different project session")]
     WrongSession,
     #[error("the project session revision counter is exhausted")]
     RevisionExhausted,

@@ -40,3 +40,16 @@ byte-preserved native asset and appears with unsupported CAD capability.
 
 See [CIRNET Rules ownership routing](https://github.com/cirnetlab/cirnet-rules/blob/master/en/references/architecture-routing.md)
 and the [CAD container architecture proposal](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/en/architecture/cad-container-proposal-v0.1.md).
+
+## Lifecycle publication and current observations
+
+Session history records at most 256 local publication points. Each record
+retains up to 32 resulting resource revisions, with a truncation flag.
+The transaction outcome carries the full changed resource list. A no-op
+does not advance history.
+
+An artifact reference records current observed resource bytes and the
+validated manifest digest at a session point. A different writer can
+change document bytes while the manifest digest and the observing
+session's publication history stay stable. The observation grants no
+access and carries no guarantee of historical byte retention.
