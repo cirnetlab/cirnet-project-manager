@@ -1,7 +1,24 @@
 # Kiểm chứng
 
-Chạy từ thư mục gốc repository với revision Git được ghim và lockfile trong
-quản lý mã nguồn.
+Chạy từ thư mục gốc repository với revision Git được ghim và lockfile
+đang được theo dõi. Project Manager 0.1.0 chọn Format Core `=0.2.0` tại
+`7bb9b3fa656663f2d754d47e9ae266ac624ebbd6` và tắt các feature mặc định của
+dependency. Feature `native` mặc định của Manager bật feature `native`
+của Format Core. `--no-default-features` chọn cấu hình portable của Manager.
+
+```sh
+cargo metadata --locked --format-version 1 --all-features
+cargo metadata --locked --format-version 1 --no-default-features
+cargo tree --locked --all-features -e features --invert cirnet-format-project
+cargo tree --locked --no-default-features -e features --invert cirnet-format-project
+```
+
+Đối chiếu nguồn của gói Format trong Cargo metadata với `Cargo.lock`.
+URL Git phải là `https://github.com/cirnetlab/cirnet-format-project.git`,
+và cả tham số `rev` lẫn phần commit đã giải quyết sau dấu thăng đều phải
+khớp revision được ghim. Kiểm tra mỗi đồ thị chỉ giải quyết một Format
+Core, không dùng đường dẫn ghi đè và chỉ bật `native` ở cấu hình native.
+Quan hệ phụ thuộc đi từ Project Manager đến Format Core.
 
 ```sh
 cargo fmt --all -- --check
@@ -12,21 +29,28 @@ cargo test --locked --no-default-features
 cargo build --locked --release --all-features
 cargo build --locked --release --no-default-features
 cargo doc --locked --all-features --no-deps
-cargo tree --locked -e normal
+cargo +1.89.0 test --locked --all-features
+cargo +1.89.0 check --locked --no-default-features --target wasm32-unknown-unknown
+cargo run --locked --all-features --example qualified_consumer -- NEW_OUTPUT_DIRECTORY
 ```
 
-Format Core 0.2.0 được ghim tại `ce25902acb6b68f046e3c23248648cce3e26a076`.
-So sánh nguồn đã giải quyết trong Cargo.lock và đồ thị phụ thuộc với revision
-này. Tích hợp ứng dụng, thẩm quyền máy chủ và hành vi CAD khi chạy cần bằng
-chứng riêng.
+Cấp một thư mục đầu ra mới cho consumer đại diện. Phép kiểm tra WASM
+portable biên dịch thư viện cho đích đó. Tích hợp ứng dụng, thẩm quyền máy
+chủ và hành vi CAD khi chạy cần bằng chứng riêng.
 
-Rà soát định danh working tree, toolchain và nền tảng của mỗi kết quả. Dùng
-trình kiểm tra tài liệu sản phẩm của CIRNET Rules cho các trang EN/VI, liên
-kết đã đổi và changelog dùng chung. Gắn nhãn `PASS`, `FAIL`, `NOT_RUN` hoặc
-`BLOCKED` cho mỗi phép kiểm tra đã quan sát.
+Dùng [quy trình CI hiện có](../../.github/workflows/verify.yml) để kiểm chứng
+trên Windows, Linux và macOS. Ghi định danh working tree, dependency đã
+giải quyết chính xác, toolchain và nền tảng của mỗi kết quả. Ghi kết quả
+cục bộ riêng với các lượt chạy CI trên nguồn tương ứng. Dùng trình kiểm tra
+tài liệu sản phẩm của CIRNET Rules cho các trang EN/VI, liên kết đã đổi
+và changelog dùng chung. Gắn nhãn `PASS`, `FAIL`, `NOT_RUN` hoặc `BLOCKED`
+cho mỗi phép kiểm tra.
 
 [Báo cáo kiểm chứng nền tảng 0.1.0](../history/v0.1.0-foundation-qualification.md)
 ghi kết quả Windows và portable ban đầu, phân bố benchmark và digest artifact.
+[Báo cáo kiểm chứng trước CAD](../history/v0.1.0-precad-qualification.md)
+ghi nhận ứng viên hai Core cục bộ trước đó. Với mỗi cặp được ghim qua Git
+sau này, ghi định danh và kết quả quan sát vào một hồ sơ kiểm chứng riêng.
 
 ## Kiểm chứng ứng viên Format cục bộ
 
@@ -40,8 +64,8 @@ bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dep
 đã kiểm tra vào báo cáo kiểm chứng.
 
 Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
-được ghim và tạo lại lockfile Manager. Lặp lại kiểm tra hai Core với
-revision đã công bố.
+được ghim và làm mới lockfile Manager bằng `cargo update -p cirnet-format-project`.
+Rà soát diff của lockfile rồi lặp lại kiểm tra hai Core với revision Git đó.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 4ec85a17eb288fc4da802be663481b0162adb5329bcc756a7cb084281726218e -->
+<!-- source-sha256: f0d7180d3d8ccdb13a138b8c702b7fb05d3a9ef96dcf0791a9496c5fe471f393 -->

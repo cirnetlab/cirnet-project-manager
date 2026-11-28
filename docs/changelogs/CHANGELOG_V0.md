@@ -9,6 +9,13 @@
 - Add session-bound read contexts and owner-controlled document duplication.
 - Bind tree observations to session, resource, content and codec context.
 - Record bounded resource revisions and distinguish current artifact observations from history.
+- Add digest-only read contexts and document snapshot capture with a caller-defined buffer budget.
+- Expose typed transaction rejections and Format Core creation and package export outcomes.
+
+### Changed
+
+- Pin Format Core 0.2.0 at `7bb9b3fa656663f2d754d47e9ae266ac624ebbd6`.
+- Capture artifact reference digests without retaining document payloads.
 
 ### Fixed
 

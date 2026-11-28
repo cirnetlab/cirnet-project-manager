@@ -102,6 +102,8 @@ pub struct PreparedCommand<'a> {
     pub(crate) changes: ChangeSet<Input<'a>>,
 }
 
+/// The session state after a completed transaction. A publication with a
+/// completion diagnostic still advances the revision and observation epoch.
 #[derive(Debug)]
 pub struct CommandOutcome {
     pub revision: RevisionRef,

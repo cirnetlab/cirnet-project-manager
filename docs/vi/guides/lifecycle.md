@@ -6,12 +6,12 @@ metadata. Provider chuyên ngành có thể cung cấp đối tượng con theo 
 Trạng thái chọn của trình chỉnh sửa và nhánh đang bung thuộc ứng dụng.
 
 Thu thập tập đọc đã xác thực cho mỗi tài nguyên có byte được dùng để quyết
-định lần ghi. Gọi `ProjectSession::prepare` với `Command` có kiểu và tập đọc.
-Thực thi lệnh đã chuẩn bị bằng `CodecRegistry` của bên sở hữu.
-`CommandOutcome` trả về kết quả giao dịch Format và revision phiên.
-Công bố thành công làm tăng revision phiên. Mở lại hoặc đọc lại sau
-khi có xung đột. Kết quả đã công bố có thể kèm cảnh báo độ bền hoặc dọn dẹp,
-vì vậy hãy kiểm tra trạng thái phục hồi trước khi thử lại.
+định lần ghi. Khi thêm hoặc gỡ liên kết phụ thuộc cứng cấp dự án, đưa các
+đích cục bộ hiện có và các phụ thuộc cứng của chúng vào tập đọc. Gọi
+`ProjectSession::prepare` với `Command` có kiểu và `ReadContext` tương ứng,
+rồi gọi `execute_report` với lệnh đã chuẩn bị và `CodecRegistry` của bên
+sở hữu. Với lô thao tác Format tường minh, gọi `apply_changes_report`
+cùng ngữ cảnh của chính phiên đó. Mở lại hoặc thu thập lại sau khi có xung đột.
 
 | Thao tác | Ý nghĩa |
 | --- | --- |
@@ -28,19 +28,31 @@ Tạo và nhập cần metadata đăng ký hợp lệ. Tài liệu do tác giả
 bên sở hữu. Có thể truyền theo luồng các tài nguyên native mà không cần diễn
 giải. Kiểm tra khả năng của tài liệu lạ trước khi mở trình chỉnh sửa. Giữ
 nguyên byte của tài liệu chưa hỗ trợ trong quy trình di chuyển hoặc trao đổi.
-Dùng thư mục mới để công bố gói. `PreparedImport` giữ bản chuẩn bị đã xác minh trước khi công bố đích. Theo dõi các trạng thái phục hồi của Format Core khi giao dịch
-hoặc lần nhập chưa hoàn tất.
+Dùng thư mục mới khi công bố kết quả nhập gói. `PreparedImport` giữ bản
+chuẩn bị đã xác minh trước khi công bố đích. Theo dõi các trạng thái phục
+hồi của Format Core khi giao dịch hoặc lần nhập chưa hoàn tất.
 
 Undo thuộc các lệnh dự án hoặc lệnh chuyên ngành mô tả ý nghĩa của thao tác.
 Tệp còn lại do bỏ đăng ký hoặc do công bố gián đoạn cần được rà soát quyền sở
 hữu và tham chiếu hiện có trước khi dọn.
 
-## Ngữ cảnh phiên và nhân bản
+## Thu thập revision và snapshot tài liệu
 
 `ReadContext` bao bọc token Format gốc và thuộc phiên đã thu thập nó.
 Chuẩn bị lệnh, xác thực lại lượt đọc và áp dụng lô thao tác Format tường
 minh trong chính phiên đó. Khi mở hoặc tạo bản Save As, ứng dụng có phiên
 khác ngay cả khi manifest và byte giống nhau.
+
+Dùng `ProjectSession::read_revisions` cho các quan sát chỉ cần digest,
+chẳng hạn kiểm tra revision và tạo tham chiếu artifact. Phương thức này
+thu thập revision chính xác của byte mà không giải mã tài liệu hay giữ
+payload. Dùng `ProjectSession::read_set_with_buffer_limit` khi thao tác cần
+byte tài liệu, chẳng hạn kiểm tra, nhân bản hoặc di chuyển tài liệu.
+`max_buffered_bytes` là ngân sách tổng cho snapshot tài liệu trong các giới
+hạn hiện có của dự án. Tài nguyên native được tính vào giới hạn tổng của
+tập đọc và được băm mà không dùng ngân sách bộ đệm này.
+`ProjectSession::read_set` dùng giới hạn tổng số byte của dự án làm ngân
+sách bộ đệm.
 
 `DuplicateDocument` sao chép envelope JSON được hỗ trợ dưới ID đăng ký
 mới. Validator đích của bên sở hữu có thể từ chối định danh bên trong.
@@ -48,6 +60,22 @@ Dùng `DuplicateDocumentWith` cùng phép biến đổi tường minh do bên s�
 cung cấp cho ID chuyên ngành và tham chiếu nội bộ. Bên sở hữu nhận đăng ký
 cũ và mới. Manager giữ phần mở rộng được bảo vệ cùng biểu diễn đã chọn,
 rồi Format xác thực byte kết quả. Có thể di chuyển tài liệu opaque nguyên byte.
+
+## Công bố giao dịch và quan sát cây
+
+`CommandOutcome` mang revision phiên và kết quả giao dịch Format, gồm
+trạng thái công bố, độ bền, cờ yêu cầu phục hồi và lỗi hoàn tất nếu có.
+Giao dịch đã công bố làm tăng revision vòng đời và thế hệ quan sát cây,
+kể cả khi bước hoàn tất báo cảnh báo. Thao tác không đổi hoặc giao dịch
+bị từ chối giữ nguyên các bộ đếm công bố này. Nếu kết quả đã công bố
+yêu cầu phục hồi, gọi `inspect_recovery` trước lần ghi tiếp theo.
+
+Khi Format từ chối giao dịch trước điểm commit, các API báo cáo trả về
+`Error::Transaction` với `TransactionRejection` gốc, gồm nguyên nhân và
+`RecoveryRequirement`. Với `Inspect` hoặc `Unknown`, kiểm tra trạng thái
+phục hồi trước khi thử lại. Hai phương thức `execute` và `apply_changes`
+hiện có trả nguyên nhân của Format dưới dạng `Error::Format` để giữ tính
+tương thích.
 
 Dùng trực tiếp `CommandOutcome` trả về với `ProjectTree::refresh_outcome`.
 Cây giới hạn quan sát theo phiên, snapshot manifest, thế hệ thao tác, revision
@@ -57,12 +85,19 @@ thay byte. Kiểm tra và đầu ra provider mô tả điều đã quan sát, kh
 quyền chuyên ngành hoặc quyền thực thi. Dùng `domain_children_with_codec`
 để yêu cầu đối tượng từ provider native.
 
-Khi tạo và xuất, API có báo cáo phân biệt công bố thông thường với cảnh báo
-độ bền sau khi đặt tệp. Kiểm tra hoặc mở lại đích đã hiển thị sau cảnh báo.
-Giao dịch bị từ chối có thể để lại vùng chuẩn bị. Gọi `inspect_recovery`
-trước khi lặp lại thao tác thất bại khi cần. Manager giữ đường báo lỗi
-này để tương thích revision Format đã công bố. Format Core cũng cung
-cấp báo cáo từ chối giao dịch có kiểu riêng.
+## Công bố tệp
+
+`ProjectSession::create_with_outcome` trả về `CreatedProject` gồm phiên
+mới và `FilePublicationOutcome` của Format Core. Khi có cảnh báo, manifest
+đã được đặt ở đích và phiên vẫn dùng được. `export_package_with_outcome`
+và `export_package_with_progress_and_outcome` trả về cùng kiểu kết quả của
+Format, gồm trạng thái độ bền và cảnh báo sau khi đặt tệp nếu có. Callback
+tiến độ có thể hủy trước khi đặt tệp và phải tránh bắt đầu lần ghi hoặc xuất
+khác trên cùng dự án.
+
+Khi có cảnh báo, kiểm tra đích đã hiển thị trước khi thử lại.
+`create_reported` và `export_package_reported` hiện có vẫn trả về kết quả
+tương thích `FilePublication`.
 
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: 2259727a0ed39a8ab69d6987d194e5257fd52944382ba99951b1d62cd023b5f5 -->
+<!-- source-sha256: ca7de5175dbaed358da42194e994ab6039901e50b2fa4d57b52d34e32612dddf -->

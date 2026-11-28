@@ -1,11 +1,15 @@
 use cirnet_project_manager::{
-    Command, CommandOutcome, DuplicateRequest, Error as ManagerError, FilePublication, LinkOwner,
-    ProjectSession, Registration, ResourceCapability,
+    Command, CommandOutcome, DuplicateRequest, Error as ManagerError, LinkOwner, ProjectSession,
+    Registration, ResourceCapability,
     format::{
         AssetEntry, CodecKey, CodecRegistration, CodecRegistry, Digest, Document, DocumentEntry,
         DocumentKind, EnvelopeVersion, Error, Limits, Link, Manifest, ProjectPath, Relationship,
         package::{Compression, MANIFEST_ENTRY, PackageDestinationState, PackagePublishError},
-        transaction::{ChangeSet, PublicationStatus, RecoveryState, ResourceWrite, WriteMode},
+        storage::FilePublicationOutcome,
+        transaction::{
+            ChangeSet, DurabilityStatus, PublicationStatus, RecoveryRequirement, RecoveryState,
+            ResourceWrite, WriteMode,
+        },
     },
     tree::{NodeId, ProjectTree, TreeCodecContext, TreeFilter},
 };
@@ -46,10 +50,12 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         vec!["electronics".into()],
     );
     manifest.documents.push(unknown.clone());
-    let mut session = match ProjectSession::create_reported(&file, manifest, limits)? {
-        FilePublication::Published(session) => session,
-        FilePublication::DurabilityUncertain(warning) => return Err(warning.into()),
-    };
+    let created = ProjectSession::create_with_outcome(&file, manifest, limits)?;
+    assert_file_publication(created.publication)?;
+    let mut session = created.session;
+    assert!(file.is_file());
+    assert_eq!(session.revision().sequence(), 0);
+    assert_eq!(session.tree_epoch(), 0);
 
     let evidence = asset_entry("evidence", "assets/results.bin")?;
     let cad = asset_entry("candidate-cad", "assets/model.circad")?;
@@ -120,6 +126,11 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     let no_change = perform(&mut session, Command::Save, &[], &codecs)?;
     assert_eq!(no_change.storage.publication, PublicationStatus::Unchanged);
     assert_eq!(no_change.revision, created.revision);
+    assert_eq!(no_change.observation_epoch(), created.observation_epoch());
+    assert_eq!(
+        no_change.storage.durability,
+        DurabilityStatus::NotApplicable
+    );
     assert_eq!(session.history().count(), 2);
     assert_eq!(session.close(), created.revision);
 
@@ -144,7 +155,13 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         .ok_or("missing CAD projection")?;
     assert_eq!(cad_projection.capability, ResourceCapability::Unsupported);
     let tree_codecs = TreeCodecContext::new(&codecs);
-    let observed_read = session.read_set(&["drawing"])?;
+    let revisions = session.read_revisions(&["drawing"])?;
+    tree.observe_available(&view, &revisions, "drawing")?;
+    assert!(matches!(
+        tree.observe_document(&view, &revisions, "drawing", &tree_codecs),
+        Err(Error::Validation(_))
+    ));
+    let observed_read = session.read_set_with_buffer_limit(&["drawing"], first.len() as u64)?;
     let known = tree.observe_document(&view, &observed_read, "drawing", &tree_codecs)?;
     assert_eq!(
         tree.node_with_codec(&view, &drawing_node, &tree_codecs)
@@ -159,8 +176,19 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     assert_eq!(opened.bytes, first);
     assert_eq!(opened.revision, Digest::of(&first));
 
+    let root_link = Link {
+        relationship: Relationship::Dependency,
+        target: "drawing".into(),
+    };
     let mut stale = ProjectSession::open(&file, limits)?;
-    let old = stale.read_set(&["drawing", "evidence"])?;
+    let old = stale.read_revisions(&["drawing", "evidence"])?;
+    let stale_link = stale.prepare(
+        Command::Attach {
+            owner: LinkOwner::Project,
+            link: root_link.clone(),
+        },
+        &old,
+    )?;
     let rejected = stale.prepare(
         Command::SaveDocument {
             id: "drawing".into(),
@@ -204,6 +232,14 @@ pub fn run(directory: &Path) -> DemoResult<()> {
         stale.execute(rejected, &codecs),
         Err(ManagerError::Format(Error::Conflict(_)))
     ));
+    assert!(matches!(
+        stale.execute_report(stale_link, &codecs),
+        Err(ManagerError::Transaction(rejection))
+            if matches!(&rejection.cause, Error::Conflict(id) if id == "drawing")
+                && rejection.recovery == RecoveryRequirement::Clean
+    ));
+    assert!(stale.manifest().links.is_empty());
+    assert_eq!(stale.tree_epoch(), 0);
     assert_eq!(stale.read_document("drawing")?.bytes, edited);
     let observed = stale.artifact_reference("drawing")?;
     assert_eq!(observed.revision().sequence(), 0);
@@ -260,29 +296,7 @@ pub fn run(directory: &Path) -> DemoResult<()> {
     assert!(working.join(entry.path.as_path()).is_file());
 
     qualify_duplicate_and_removal(&mut session, &dependency, &codecs)?;
-    let root_link = Link {
-        relationship: Relationship::Dependency,
-        target: "drawing".into(),
-    };
-    perform(
-        &mut session,
-        Command::Attach {
-            owner: LinkOwner::Project,
-            link: root_link.clone(),
-        },
-        &["drawing", "evidence"],
-        &codecs,
-    )?;
-    assert!(session.manifest().links.contains(&root_link));
-    perform(
-        &mut session,
-        Command::Detach {
-            owner: LinkOwner::Project,
-            link: root_link,
-        },
-        &["drawing", "evidence"],
-        &codecs,
-    )?;
+    qualify_project_links(&mut session, &root_link, &codecs)?;
     let future_path = ProjectPath::new("documents/Future-relocated.cirsch")?;
     perform(
         &mut session,
@@ -298,19 +312,44 @@ pub fn run(directory: &Path) -> DemoResult<()> {
 
     let archive = directory.join("Lab.cirpkg");
     let cancelled_export = directory.join("cancelled.cirpkg");
+    let before_export = session.revision().clone();
+    let before_export_epoch = session.tree_epoch();
     assert!(matches!(
-        session.export_package_reported(&cancelled_export, Compression::Deflate, |_| {
-            ControlFlow::Break(())
-        }),
+        session.export_package_with_progress_and_outcome(
+            &cancelled_export,
+            Compression::Deflate,
+            |_| ControlFlow::Break(())
+        ),
         Err(ManagerError::Format(Error::Cancelled))
     ));
     assert!(!cancelled_export.exists());
-    match session.export_package_reported(&archive, Compression::Deflate, |_| {
-        ControlFlow::Continue(())
-    })? {
-        FilePublication::Published(()) => {}
-        FilePublication::DurabilityUncertain(warning) => return Err(warning.into()),
-    }
+    let mut reported_manifest = false;
+    let publication = session.export_package_with_progress_and_outcome(
+        &archive,
+        Compression::Deflate,
+        |progress| {
+            reported_manifest |= progress.member == Some(MANIFEST_ENTRY);
+            ControlFlow::Continue(())
+        },
+    )?;
+    assert_file_publication(publication)?;
+    assert!(reported_manifest);
+    let published_archive = fs::read(&archive)?;
+    assert!(matches!(
+        session.export_package_with_outcome(&archive, Compression::Stored),
+        Err(ManagerError::Format(Error::Conflict(_)))
+    ));
+    assert_eq!(fs::read(&archive)?, published_archive);
+    let stored_archive = directory.join("Stored.cirpkg");
+    assert_file_publication(
+        session.export_package_with_outcome(&stored_archive, Compression::Stored)?,
+    )?;
+    assert_eq!(
+        &ProjectSession::verify_package(File::open(stored_archive)?, limits)?,
+        session.manifest()
+    );
+    assert_eq!(session.revision(), &before_export);
+    assert_eq!(session.tree_epoch(), before_export_epoch);
     assert_eq!(
         &ProjectSession::inspect_package(File::open(&archive)?, limits)?,
         session.manifest()
@@ -364,12 +403,23 @@ fn perform(
 ) -> DemoResult<CommandOutcome> {
     let basis = session.read_set(reads)?;
     let prepared = session.prepare(action, &basis)?;
-    let mut outcome = session.execute(prepared, codecs)?;
+    let mut outcome = session.execute_report(prepared, codecs)?;
     if let Some(warning) = outcome.storage.completion_error.take() {
         return Err(warning.into());
     }
     assert!(!outcome.storage.recovery_required);
     Ok(outcome)
+}
+
+fn assert_file_publication(publication: FilePublicationOutcome) -> DemoResult<()> {
+    if let Some(warning) = publication.warning {
+        return Err(warning.into());
+    }
+    assert!(matches!(
+        publication.durability,
+        DurabilityStatus::Confirmed | DurabilityStatus::PlatformLimited
+    ));
+    Ok(())
 }
 
 fn document_entry(
@@ -523,6 +573,68 @@ fn qualify_duplicate_and_removal(
     Ok(())
 }
 
+fn qualify_project_links(
+    session: &mut ProjectSession,
+    link: &Link,
+    codecs: &CodecRegistry,
+) -> DemoResult<()> {
+    let attach = || Command::Attach {
+        owner: LinkOwner::Project,
+        link: link.clone(),
+    };
+    let detach = || Command::Detach {
+        owner: LinkOwner::Project,
+        link: link.clone(),
+    };
+
+    let revision = session.revision().clone();
+    let epoch = session.tree_epoch();
+    let empty = session.read_revisions(&[])?;
+    let unobserved = session.prepare(attach(), &empty)?;
+    assert!(matches!(
+        session.execute(unobserved, codecs),
+        Err(ManagerError::Format(Error::Validation(_)))
+    ));
+    let partial = session.read_revisions(&["drawing"])?;
+    let missing_dependency = session.prepare(attach(), &partial)?;
+    assert!(matches!(
+        session.execute_report(missing_dependency, codecs),
+        Err(ManagerError::Transaction(rejection))
+            if matches!(&rejection.cause, Error::Validation(message) if message.contains("evidence"))
+                && rejection.recovery == RecoveryRequirement::Clean
+    ));
+    assert!(session.manifest().links.is_empty());
+    assert_eq!(session.revision(), &revision);
+    assert_eq!(session.tree_epoch(), epoch);
+
+    let closure = session.read_revisions(&["drawing", "evidence"])?;
+    let command = session.prepare(attach(), &closure)?;
+    let attached = session.execute_report(command, codecs)?;
+    assert_eq!(attached.storage.publication, PublicationStatus::Published);
+    assert!(attached.storage.completion_error.is_none());
+    assert!(session.manifest().links.contains(link));
+
+    let partial = session.read_revisions(&["drawing"])?;
+    let missing_dependency = session.prepare(detach(), &partial)?;
+    assert!(matches!(
+        session.execute_report(missing_dependency, codecs),
+        Err(ManagerError::Transaction(rejection))
+            if matches!(&rejection.cause, Error::Validation(message) if message.contains("evidence"))
+                && rejection.recovery == RecoveryRequirement::Clean
+    ));
+    assert!(session.manifest().links.contains(link));
+    assert_eq!(session.revision(), &attached.revision);
+    assert_eq!(session.tree_epoch(), attached.observation_epoch());
+
+    let closure = session.read_revisions(&["drawing", "evidence"])?;
+    let command = session.prepare(detach(), &closure)?;
+    let detached = session.execute_report(command, codecs)?;
+    assert_eq!(detached.storage.publication, PublicationStatus::Published);
+    assert!(detached.storage.completion_error.is_none());
+    assert!(session.manifest().links.is_empty());
+    Ok(())
+}
+
 fn qualify_recovery(
     session: &mut ProjectSession,
     manifest_path: &Path,
@@ -534,7 +646,9 @@ fn qualify_recovery(
     let occupied = session.root().join(second.path.as_path());
     let mut manifest = session.manifest().clone();
     manifest.assets.extend([first.clone(), second.clone()]);
-    let basis = session.read_set(&[])?;
+    let basis = session.read_revisions(&[])?;
+    let revision = session.revision().clone();
+    let epoch = session.tree_epoch();
     let mut batch: ChangeSet<Box<dyn Read>> = ChangeSet::new(basis.manifest_revision().clone());
     batch.write(ResourceWrite::new(
         first.id,
@@ -553,9 +667,13 @@ fn qualify_recovery(
     ));
     batch.set_manifest(manifest);
     assert!(matches!(
-        session.apply_changes(batch, &basis, codecs),
-        Err(ManagerError::Format(Error::Conflict(_)))
+        session.apply_changes_report(batch, &basis, codecs),
+        Err(ManagerError::Transaction(rejection))
+            if matches!(&rejection.cause, Error::Conflict(_))
+                && rejection.recovery == RecoveryRequirement::Inspect
     ));
+    assert_eq!(session.revision(), &revision);
+    assert_eq!(session.tree_epoch(), epoch);
 
     let reopened = ProjectSession::open(manifest_path, Limits::default())?;
     assert_eq!(
@@ -601,7 +719,7 @@ fn assert_final(candidate: &ProjectSession, edited: &[u8], expected: &Manifest) 
     assert_eq!(snapshot.bytes, edited);
     assert_eq!(snapshot.revision, Digest::of(edited));
     assert_eq!(candidate.read_document("unavailable")?.bytes, UNKNOWN);
-    let revisions = candidate.read_set(&["evidence", "candidate-cad"])?;
+    let revisions = candidate.read_revisions(&["evidence", "candidate-cad"])?;
     assert_eq!(
         revisions.resource_revision("evidence"),
         Some(&Digest::of(EVIDENCE))
@@ -610,6 +728,15 @@ fn assert_final(candidate: &ProjectSession, edited: &[u8], expected: &Manifest) 
         revisions.resource_revision("candidate-cad"),
         Some(&Digest::of(CAD_FIXTURE))
     );
+    let mut cad_bytes = Vec::new();
+    candidate
+        .open_asset("candidate-cad")?
+        .read_to_end(&mut cad_bytes)?;
+    assert_eq!(cad_bytes, CAD_FIXTURE);
+    assert!(matches!(
+        candidate.inspect_document("candidate-cad", &CodecRegistry::new()),
+        Err(ManagerError::NotDocument(id)) if id == "candidate-cad"
+    ));
     let view = candidate.view()?;
     assert_eq!(
         view.graph().dependency_closure("drawing")?[0].id(),

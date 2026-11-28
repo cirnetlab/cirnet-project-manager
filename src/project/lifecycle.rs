@@ -8,9 +8,10 @@ use crate::{
             self, Compression, PackageDestinationState, PackageProgress, PackagePublishError,
             VerifiedPackage,
         },
-        storage::{Project, Snapshot},
+        storage::{FilePublicationOutcome, Project, Snapshot},
         transaction::{
             ChangeSet, DurabilityStatus, PublicationStatus, RecoveryReport, RecoveryState,
+            ValidatedReadSet,
         },
     },
 };
@@ -41,13 +42,31 @@ impl ProjectSession {
         Ok(Self::from_storage(Project::create(path, manifest, limits)?))
     }
 
+    /// Open the newly published project and retain any durability warning.
+    pub fn create_with_outcome(
+        path: impl AsRef<Path>,
+        manifest: Manifest,
+        limits: Limits,
+    ) -> Result<CreatedProject> {
+        let created = Project::create_with_outcome(path, manifest, limits)?;
+        Ok(CreatedProject {
+            session: Self::from_storage(created.project),
+            publication: created.publication,
+        })
+    }
+
     /// Report whether create installed the manifest before a durability warning.
+    /// Use [Self::create_with_outcome] to keep the session even when warned.
     pub fn create_reported(
         path: impl AsRef<Path>,
         manifest: Manifest,
         limits: Limits,
     ) -> Result<FilePublication<Self>> {
-        report_file_publication(Self::create(path, manifest, limits))
+        let created = Self::create_with_outcome(path, manifest, limits)?;
+        Ok(FilePublication::from_outcome(
+            created.session,
+            created.publication,
+        ))
     }
 
     pub fn open(path: impl AsRef<Path>, limits: Limits) -> Result<Self> {
@@ -141,9 +160,35 @@ impl ProjectSession {
         Ok(self.storage.open_asset(id)?)
     }
 
+    /// Capture document snapshots and revision tokens within the project limits.
     pub fn read_set(&self, ids: &[&str]) -> Result<ReadContext> {
+        self.capture_read_context(|storage| storage.read_set(ids))
+    }
+
+    /// Capture exact byte revisions within the project limits without retaining
+    /// or decoding document payloads. Use a buffered read for access to bytes.
+    pub fn read_revisions(&self, ids: &[&str]) -> Result<ReadContext> {
+        self.capture_read_context(|storage| storage.read_revisions(ids))
+    }
+
+    /// Capture document snapshots within an additional aggregate buffer budget.
+    /// Streamed asset digests count only toward the ordinary project read limits.
+    pub fn read_set_with_buffer_limit(
+        &self,
+        ids: &[&str],
+        max_buffered_bytes: u64,
+    ) -> Result<ReadContext> {
+        self.capture_read_context(|storage| {
+            storage.read_set_with_buffer_limit(ids, max_buffered_bytes)
+        })
+    }
+
+    fn capture_read_context(
+        &self,
+        capture: impl FnOnce(&Project) -> crate::format::Result<ValidatedReadSet>,
+    ) -> Result<ReadContext> {
         let epoch = self.tree_epoch();
-        let tokens = self.storage.read_set(ids)?;
+        let tokens = capture(&self.storage)?;
         if epoch != self.tree_epoch() {
             return Err(crate::format::Error::Conflict(
                 "session changed during read capture".into(),
@@ -167,7 +212,7 @@ impl ProjectSession {
 
     /// An artifact reference observes an exact byte token and this session's current revision.
     pub fn artifact_reference(&self, id: &str) -> Result<ArtifactReference> {
-        let set = self.read_set(&[id])?;
+        let set = self.read_revisions(&[id])?;
         let content = set
             .resource_revision(id)
             .ok_or_else(|| crate::format::Error::Missing(id.into()))?;
@@ -192,6 +237,16 @@ impl ProjectSession {
         command: PreparedCommand<'_>,
         registry: &CodecRegistry,
     ) -> Result<CommandOutcome> {
+        self.execute_report(command, registry)
+            .map_err(Error::into_legacy_transaction)
+    }
+
+    /// Execute a prepared command and preserve the rejection's recovery requirement.
+    pub fn execute_report(
+        &mut self,
+        command: PreparedCommand<'_>,
+        registry: &CodecRegistry,
+    ) -> Result<CommandOutcome> {
         if command.session != self.revision.session() {
             return Err(Error::WrongSession);
         }
@@ -200,6 +255,17 @@ impl ProjectSession {
 
     /// Apply a Format batch in the originating session and recheck its captured tokens.
     pub fn apply_changes<R: Read>(
+        &mut self,
+        changes: ChangeSet<R>,
+        basis: &ReadContext,
+        registry: &CodecRegistry,
+    ) -> Result<CommandOutcome> {
+        self.apply_changes_report(changes, basis, registry)
+            .map_err(Error::into_legacy_transaction)
+    }
+
+    /// Apply a Format batch and preserve the rejection's recovery requirement.
+    pub fn apply_changes_report<R: Read>(
         &mut self,
         mut changes: ChangeSet<R>,
         basis: &ReadContext,
@@ -216,7 +282,10 @@ impl ProjectSession {
         registry: &CodecRegistry,
     ) -> Result<CommandOutcome> {
         let next = self.revision.next()?;
-        let storage = self.storage.apply_with_outcome(changes, registry)?;
+        let storage = self
+            .storage
+            .apply_report(changes, registry)
+            .map_err(Box::new)?;
         if storage.publication == PublicationStatus::Published {
             self.revision = next;
             self.observation_epoch.fetch_add(1, Ordering::Relaxed);
@@ -248,17 +317,46 @@ impl ProjectSession {
         Ok(package::export_file(path, &self.storage, compression)?)
     }
 
+    /// Publish a new package and preserve the Format Core durability report.
+    pub fn export_package_with_outcome(
+        &self,
+        path: impl AsRef<Path>,
+        compression: Compression,
+    ) -> Result<FilePublicationOutcome> {
+        Ok(package::export_file_with_outcome(
+            path,
+            &self.storage,
+            compression,
+        )?)
+    }
+
     /// A durability warning means the output is visible. Inspect it before retrying.
+    /// Use [Self::export_package_with_progress_and_outcome] for the original report.
     pub fn export_package_reported(
         &self,
         path: impl AsRef<Path>,
         compression: Compression,
         progress: impl FnMut(PackageProgress<'_>) -> Cancel,
     ) -> Result<FilePublication<()>> {
-        report_file_publication(
-            package::export_file_with_progress(path, &self.storage, compression, progress)
-                .map_err(Error::from),
-        )
+        let publication =
+            self.export_package_with_progress_and_outcome(path, compression, progress)?;
+        Ok(FilePublication::from_outcome((), publication))
+    }
+
+    /// Publish a new package with cooperative cancellation before installation.
+    /// The callback must not start another write or export on this project.
+    pub fn export_package_with_progress_and_outcome(
+        &self,
+        path: impl AsRef<Path>,
+        compression: Compression,
+        progress: impl FnMut(PackageProgress<'_>) -> Cancel,
+    ) -> Result<FilePublicationOutcome> {
+        Ok(package::export_file_with_progress_and_outcome(
+            path,
+            &self.storage,
+            compression,
+            progress,
+        )?)
     }
 
     pub fn inspect_package(reader: impl Read + Seek, limits: Limits) -> Result<Manifest> {
@@ -309,7 +407,14 @@ impl ProjectSession {
     }
 }
 
-/// Visible file publication through the pinned Format API.
+/// A published manifest and its open session, including any durability warning.
+pub struct CreatedProject {
+    pub session: ProjectSession,
+    pub publication: FilePublicationOutcome,
+}
+
+/// Compatibility projection of visible file publication.
+/// Use the outcome APIs to obtain the full Format Core report.
 pub enum FilePublication<T> {
     Published(T),
     /// The destination is visible. Reopen it before retrying.
@@ -317,22 +422,21 @@ pub enum FilePublication<T> {
 }
 
 impl<T> FilePublication<T> {
+    fn from_outcome(value: T, publication: FilePublicationOutcome) -> Self {
+        match publication.warning {
+            Some(warning) => Self::DurabilityUncertain(warning),
+            None => Self::Published(value),
+        }
+    }
+
+    /// Return the legacy durability classification. The outcome APIs expose the
+    /// original status reported by Format Core.
     pub fn durability(&self) -> DurabilityStatus {
         match self {
             Self::DurabilityUncertain(_) => DurabilityStatus::Uncertain,
             Self::Published(_) if cfg!(unix) => DurabilityStatus::Confirmed,
             Self::Published(_) => DurabilityStatus::PlatformLimited,
         }
-    }
-}
-
-fn report_file_publication<T>(result: Result<T>) -> Result<FilePublication<T>> {
-    match result {
-        Ok(value) => Ok(FilePublication::Published(value)),
-        Err(Error::Format(error @ crate::format::Error::Durability { .. })) => {
-            Ok(FilePublication::DurabilityUncertain(error))
-        }
-        Err(error) => Err(error),
     }
 }
 

@@ -12,7 +12,7 @@ default = ["native"]
 native = ["cirnet-format-project/native", "dep:tempfile"]
 
 [dependencies]
-cirnet-format-project = { version = "=0.2.0", git = "https://github.com/cirnetlab/cirnet-format-project.git", rev = "ce25902acb6b68f046e3c23248648cce3e26a076", default-features = false }
+cirnet-format-project = { version = "=0.2.0", git = "https://github.com/cirnetlab/cirnet-format-project.git", rev = "7bb9b3fa656663f2d754d47e9ae266ac624ebbd6", default-features = false }
 tempfile = { version = "3.27", optional = true }
 thiserror = "2"
 

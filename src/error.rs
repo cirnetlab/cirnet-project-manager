@@ -7,6 +7,9 @@ pub enum Error {
     Format(#[from] format::Error),
     #[cfg(feature = "native")]
     #[error(transparent)]
+    Transaction(#[from] Box<format::transaction::TransactionRejection>),
+    #[cfg(feature = "native")]
+    #[error(transparent)]
     PackagePublish(#[from] format::package::PackagePublishError),
     #[cfg(feature = "native")]
     #[error("could not {operation}: {source}")]
@@ -29,6 +32,16 @@ pub enum Error {
     WrongSession,
     #[error("the project session revision counter is exhausted")]
     RevisionExhausted,
+}
+
+#[cfg(feature = "native")]
+impl Error {
+    pub(crate) fn into_legacy_transaction(self) -> Self {
+        match self {
+            Self::Transaction(rejection) => Self::Format(rejection.cause),
+            other => other,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

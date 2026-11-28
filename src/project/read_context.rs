@@ -1,6 +1,6 @@
 use crate::format::{Digest, storage::Snapshot, transaction::ValidatedReadSet};
 
-/// Native revision tokens and snapshots captured by one open working session.
+/// Native revision tokens and any buffered document snapshots from one open session.
 #[derive(Debug)]
 pub struct ReadContext {
     session: u64,
@@ -27,6 +27,7 @@ impl ReadContext {
     pub fn resource_revision(&self, id: &str) -> Option<&Digest> {
         self.tokens.resource_revision(id)
     }
+    /// Access a document snapshot only if the capture buffered its bytes.
     pub fn document(&self, id: &str) -> Option<&Snapshot> {
         self.tokens.document(id)
     }

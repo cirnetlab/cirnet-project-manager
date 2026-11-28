@@ -1,6 +1,24 @@
 # Verification
 
-Run from the repository root with the Git pin and lockfile in source control.
+Run from the repository root with the tracked Git pin and lockfile.
+Project Manager 0.1.0 selects Format Core `=0.2.0` at
+`7bb9b3fa656663f2d754d47e9ae266ac624ebbd6` with dependency default features
+disabled. The Manager's default `native` feature enables Format Core's
+`native` feature. `--no-default-features` selects the portable Manager.
+
+```sh
+cargo metadata --locked --format-version 1 --all-features
+cargo metadata --locked --format-version 1 --no-default-features
+cargo tree --locked --all-features -e features --invert cirnet-format-project
+cargo tree --locked --no-default-features -e features --invert cirnet-format-project
+```
+
+Compare the Format package's source in Cargo metadata and `Cargo.lock`.
+The Git URL must be `https://github.com/cirnetlab/cirnet-format-project.git`,
+and both the `rev` query and the resolved commit fragment must match the pin.
+Check that each graph resolves a single Format Core, carries no path
+override and enables `native` only in the native lane. The dependency edge
+runs from Project Manager to Format Core.
 
 ```sh
 cargo fmt --all -- --check
@@ -11,22 +29,27 @@ cargo test --locked --no-default-features
 cargo build --locked --release --all-features
 cargo build --locked --release --no-default-features
 cargo doc --locked --all-features --no-deps
-cargo tree --locked -e normal
+cargo +1.89.0 test --locked --all-features
+cargo +1.89.0 check --locked --no-default-features --target wasm32-unknown-unknown
+cargo run --locked --all-features --example qualified_consumer -- NEW_OUTPUT_DIRECTORY
 ```
 
-Format Core 0.2.0 is pinned at `ce25902acb6b68f046e3c23248648cce3e26a076`.
-Compare the resolved Cargo.lock source and dependency graph to this pin.
-Application integration, server authority and CAD runtime behavior require
-separate evidence.
+Give the representative consumer a new output directory. The portable WASM
+check compiles the library for the target. Application integration, server
+authority and CAD runtime behavior require separate evidence.
 
-Review the working-tree identity, toolchain and platform of each result. Use
-CIRNET Rules' product documentation checker for EN/VI pages, changed links
-and the shared changelog. Label each observed check `PASS`, `FAIL`,
-`NOT_RUN` or `BLOCKED`.
+Use the [existing CI workflow](../../.github/workflows/verify.yml) for Windows,
+Linux and macOS qualification. Record the working-tree identity, exact
+resolved dependency, toolchain and platform for each result. Record local
+results separately from CI runs for that source. Use CIRNET Rules' product
+documentation checker for EN/VI pages, changed links and the shared
+changelog. Label each check `PASS`, `FAIL`, `NOT_RUN` or `BLOCKED`.
 
 The [0.1.0 foundation qualification report](../history/v0.1.0-foundation-qualification.md)
 records the initial Windows and portable results, benchmark distributions and
-artifact digests.
+artifact digests. The [Pre-CAD qualification report](../history/v0.1.0-precad-qualification.md)
+records the earlier local cross-Core candidate. Record each later Git-pinned
+pair and its observed checks in a separate verification record.
 
 ## Qualify a local Format candidate
 
@@ -41,5 +64,5 @@ configuration. Record the source hashes, tested revisions and dependency
 identities in the qualification report.
 
 After the exact Format source is approved and available on Git, update the
-pin and regenerate the Manager lockfile. Repeat the two-Core checks with
-that published pin.
+pin and refresh the Manager lockfile with `cargo update -p cirnet-format-project`.
+Review the lockfile diff and repeat the two-Core checks with that Git pin.

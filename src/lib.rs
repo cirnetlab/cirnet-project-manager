@@ -24,4 +24,6 @@ pub use command::{
     Registration,
 };
 #[cfg(feature = "native")]
-pub use project::{FilePublication, ImportedProject, PreparedImport, ProjectSession, ReadContext};
+pub use project::{
+    CreatedProject, FilePublication, ImportedProject, PreparedImport, ProjectSession, ReadContext,
+};
