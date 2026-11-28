@@ -1,0 +1,42 @@
+# Project ownership contract 0.1
+
+This contract describes the development foundation. Applications use
+`cirnet-project-manager`, which depends on the public Rust API of
+`cirnet-format-project`. Domain owners supply codecs and object-tree providers.
+The dependency points toward Format Core.
+
+| Owner | Responsibility |
+| --- | --- |
+| `cirnet-project-manager` | EngineeringProject view, project and document lifecycle, project commands, logical hierarchy, lifecycle revision and artifact references |
+| `cirnet-format-project` | Portable formats, manifest and registry, resource graph, document representations, codecs, migration, file transactions, integrity, recovery and packaging |
+| `cirnet-contracts` | Shared versioned schemas, DTOs and cross-boundary contracts |
+| `cirnet-interface` | Project Explorer presentation, selection, editor interactions and workspace state |
+| `cirnet-remote` | Existing server persistence and authority, Lab authorization, leases and orchestration |
+| `cirnet-cad` | Future CAD domain model, geometry, parametric operations, CAD codec and SolidCraft adapter |
+| Domain engines | Authoritative engineering object models and operations, with their own object-tree projections |
+
+The EngineeringProject view borrows the validated Format manifest. The
+manifest and resource registry remain the portable authority. Configurations,
+results and libraries appear through registered content and relationships.
+Consumers supply logical grouping and ordering inputs to the tree without
+extending the 1.0 manifest. Selection, expansion, active editors, viewport
+state and cache files belong to applications or domain owners. Engineering
+objects within a document can have provider-owned IDs without becoming
+project resources.
+
+A local content revision is the Format SHA-256 token used at the storage
+boundary. A lifecycle revision describes a Project Manager semantic event.
+Server revisions come from the currently authoritative service. Lifecycle
+references are immutable values scoped to the local session in this
+foundation. An artifact reference connects a project revision and registered
+resource identity with its observed content token when available. Durability
+and disclosure still follow their respective storage and service owners.
+
+A `.cir3d` document owns placement and assembly of referenced models, including
+instance identities, transforms, hierarchy, constraints and specific model
+revisions when required. The future `.circad` domain owns editable geometry
+and parameters. During this foundation a `.circad` file can travel as a
+byte-preserved native asset and appears with unsupported CAD capability.
+
+See [CIRNET Rules ownership routing](https://github.com/cirnetlab/cirnet-rules/blob/master/en/references/architecture-routing.md)
+and the [CAD container architecture proposal](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/en/architecture/cad-container-proposal-v0.1.md).

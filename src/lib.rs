@@ -1,0 +1,23 @@
+//! Engineering project lifecycle composed on top of the CIRNET Project Format Core.
+#![forbid(unsafe_code)]
+
+pub use cirnet_format_project as format;
+
+mod error;
+pub mod project;
+pub mod revision;
+pub mod tree;
+
+#[cfg(feature = "native")]
+pub mod command;
+
+pub use error::{Error, Result};
+pub use project::{DocumentRepresentation, EngineeringProject, ResourceCapability};
+pub use revision::{
+    ArtifactReference, ContentRevision, RevisionRecord, RevisionRef, ServerRevisionRef,
+};
+
+#[cfg(feature = "native")]
+pub use command::{Command, CommandOutcome, LinkOwner, PreparedCommand, Registration};
+#[cfg(feature = "native")]
+pub use project::{ImportedProject, PreparedImport, ProjectSession};

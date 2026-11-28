@@ -1,0 +1,324 @@
+//! Command preparation translates lifecycle intent into a checked Format Core change set.
+
+use crate::{
+    Error, ProjectSession, Result, RevisionRef,
+    format::{
+        AssetEntry, DocumentEntry, DocumentRead, ExternalLibrary, Link, Manifest, ProjectPath,
+        Resource, decode_document,
+        transaction::{ChangeSet, ResourceWrite, TransactionOutcome, ValidatedReadSet, WriteMode},
+    },
+};
+use std::io::{Cursor, Read};
+
+type Input<'a> = Box<dyn Read + 'a>;
+
+/// Root project references and document references have distinct owners.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LinkOwner {
+    Project,
+    Document(String),
+}
+
+/// Import caller-supplied bytes using an explicit role and existing Format Core rules.
+pub enum Registration<'a> {
+    Document {
+        entry: DocumentEntry,
+        bytes: Input<'a>,
+    },
+    Asset {
+        entry: AssetEntry,
+        bytes: Input<'a>,
+    },
+}
+
+pub enum Command<'a> {
+    /// Validate the captured save inputs without rewriting content.
+    Save,
+    UpdateMetadata {
+        name: String,
+        description: Option<String>,
+        domains: Vec<String>,
+    },
+    RegisterDocument {
+        entry: DocumentEntry,
+        bytes: Input<'a>,
+    },
+    RegisterAsset {
+        entry: AssetEntry,
+        bytes: Input<'a>,
+    },
+    RegisterBatch {
+        entries: Vec<Registration<'a>>,
+    },
+    RegisterLibrary {
+        entry: ExternalLibrary,
+    },
+    SaveDocument {
+        id: String,
+        bytes: Input<'a>,
+    },
+    RenameDocument {
+        id: String,
+        title: Option<String>,
+    },
+    Relocate {
+        id: String,
+        path: ProjectPath,
+    },
+    /// Create a supported envelope with a new resource ID and the original payload and links.
+    DuplicateDocument {
+        source: String,
+        id: String,
+        path: ProjectPath,
+        title: Option<String>,
+    },
+    /// Unregister a resource. The previous physical file remains available.
+    Remove {
+        id: String,
+    },
+    Attach {
+        owner: LinkOwner,
+        link: Link,
+    },
+    Detach {
+        owner: LinkOwner,
+        link: Link,
+    },
+}
+
+/// Can be executed only against the session that prepared it. Format Core checks the
+/// original revision tokens again at publication.
+pub struct PreparedCommand<'a> {
+    pub(crate) session: u64,
+    pub(crate) changes: ChangeSet<Input<'a>>,
+}
+
+#[derive(Debug)]
+pub struct CommandOutcome {
+    pub revision: RevisionRef,
+    pub storage: TransactionOutcome,
+}
+
+pub(crate) fn prepare<'a>(
+    project: &ProjectSession,
+    command: Command<'a>,
+    basis: &ValidatedReadSet,
+) -> Result<PreparedCommand<'a>> {
+    let revision = basis.manifest_revision().clone();
+    if &revision != project.content_revision() {
+        return Err(crate::format::Error::Conflict("manifest revision".into()).into());
+    }
+    let mut changes = ChangeSet::new(revision);
+    changes.include_read_set(basis)?;
+    let current = project.manifest();
+    match command {
+        Command::Save => {}
+        Command::UpdateMetadata {
+            name,
+            description,
+            domains,
+        } => {
+            let mut next = current.clone();
+            next.name = name;
+            next.description = description;
+            next.domains = domains;
+            changes.set_manifest(next);
+        }
+        Command::RegisterDocument { entry, bytes } => {
+            register(
+                &mut changes,
+                current,
+                [Registration::Document { entry, bytes }],
+            )?;
+        }
+        Command::RegisterAsset { entry, bytes } => {
+            register(
+                &mut changes,
+                current,
+                [Registration::Asset { entry, bytes }],
+            )?;
+        }
+        Command::RegisterBatch { entries } => register(&mut changes, current, entries)?,
+        Command::RegisterLibrary { entry } => {
+            let mut next = current.clone();
+            next.libraries.push(entry);
+            changes.set_manifest(next);
+        }
+        Command::SaveDocument { id, bytes } => {
+            let entry = document(current, &id)?;
+            require_envelope_path(&entry.path, &id)?;
+            changes.write(ResourceWrite::new(
+                id,
+                entry.path.clone(),
+                WriteMode::Replace,
+                bytes,
+            ));
+        }
+        Command::RenameDocument { id, title } => {
+            let mut next = current.clone();
+            document_index(&next, &id).map(|index| next.documents[index].title = title)?;
+            changes.set_manifest(next);
+        }
+        Command::Relocate { id, path } => {
+            let view = project.view()?;
+            let resource = view
+                .graph()
+                .get(&id)
+                .ok_or_else(|| crate::format::Error::Missing(id.clone()))?;
+            let mut next = current.clone();
+            let bytes: Input<'a> = match resource {
+                Resource::Document(_) => {
+                    let snapshot = basis
+                        .document(&id)
+                        .ok_or_else(|| Error::MissingSnapshot(id.clone()))?;
+                    let index = document_index(&next, &id)?;
+                    next.documents[index].path = path.clone();
+                    Box::new(Cursor::new(snapshot.bytes.clone()))
+                }
+                Resource::Asset(_) => {
+                    let asset = next
+                        .assets
+                        .iter_mut()
+                        .find(|entry| entry.id == id)
+                        .ok_or_else(|| crate::format::Error::Missing(id.clone()))?;
+                    asset.path = path.clone();
+                    Box::new(project.open_asset(&id)?)
+                }
+                Resource::ExternalLibrary(_) => return Err(Error::UnsupportedRepresentation(id)),
+            };
+            changes.write(ResourceWrite::new(id, path, WriteMode::Relocate, bytes));
+            changes.set_manifest(next);
+        }
+        Command::DuplicateDocument {
+            source,
+            id,
+            path,
+            title,
+        } => {
+            require_envelope_path(&path, &id)?;
+            let source_entry = document(current, &source)?;
+            require_envelope_path(&source_entry.path, &source)?;
+            let snapshot = basis
+                .document(&source)
+                .ok_or_else(|| Error::MissingSnapshot(source.clone()))?;
+            let DocumentRead::Envelope(mut envelope) =
+                decode_document(source_entry, &snapshot.bytes, project.limits())?
+            else {
+                return Err(Error::UnsupportedRepresentation(source));
+            };
+            let mut entry = source_entry.clone();
+            entry.id = id;
+            entry.path = path;
+            entry.title = title;
+            envelope.id.clone_from(&entry.id);
+            let bytes = Box::new(Cursor::new(envelope.to_bytes(project.limits())?));
+            register(
+                &mut changes,
+                current,
+                [Registration::Document { entry, bytes }],
+            )?;
+        }
+        Command::Remove { id } => {
+            let view = project.view()?;
+            let graph = view.graph();
+            let resource = graph
+                .get(&id)
+                .ok_or_else(|| crate::format::Error::Missing(id.clone()))?;
+            if !graph.incoming(&id).is_empty() {
+                return Err(Error::Referenced(id));
+            }
+            let mut next = current.clone();
+            match resource {
+                Resource::Document(_) => next.documents.retain(|entry| entry.id != id),
+                Resource::Asset(_) => next.assets.retain(|entry| entry.id != id),
+                Resource::ExternalLibrary(_) => next.libraries.retain(|entry| entry.id != id),
+            }
+            changes.remove(id);
+            changes.set_manifest(next);
+        }
+        Command::Attach { owner, link } => {
+            let mut next = current.clone();
+            links(&mut next, owner)?.push(link);
+            changes.set_manifest(next);
+        }
+        Command::Detach { owner, link } => {
+            let mut next = current.clone();
+            let links = links(&mut next, owner)?;
+            let position = links
+                .iter()
+                .position(|existing| *existing == link)
+                .ok_or(Error::MissingReference)?;
+            links.remove(position);
+            changes.set_manifest(next);
+        }
+    }
+    Ok(PreparedCommand {
+        session: project.revision().session(),
+        changes,
+    })
+}
+
+fn register<'a>(
+    changes: &mut ChangeSet<Input<'a>>,
+    current: &Manifest,
+    entries: impl IntoIterator<Item = Registration<'a>>,
+) -> Result<()> {
+    let mut next = current.clone();
+    for entry in entries {
+        match entry {
+            Registration::Document { entry, bytes } => {
+                require_envelope_path(&entry.path, &entry.id)?;
+                changes.write(ResourceWrite::new(
+                    &entry.id,
+                    entry.path.clone(),
+                    WriteMode::Create,
+                    bytes,
+                ));
+                next.documents.push(entry);
+            }
+            Registration::Asset { entry, bytes } => {
+                changes.write(ResourceWrite::new(
+                    &entry.id,
+                    entry.path.clone(),
+                    WriteMode::Create,
+                    bytes,
+                ));
+                next.assets.push(entry);
+            }
+        }
+    }
+    changes.set_manifest(next);
+    Ok(())
+}
+
+fn document_index(manifest: &Manifest, id: &str) -> Result<usize> {
+    manifest
+        .documents
+        .iter()
+        .position(|entry| entry.id == id)
+        .ok_or_else(|| Error::NotDocument(id.into()))
+}
+
+fn document<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a DocumentEntry> {
+    Ok(&manifest.documents[document_index(manifest, id)?])
+}
+
+fn links(manifest: &mut Manifest, owner: LinkOwner) -> Result<&mut Vec<Link>> {
+    match owner {
+        LinkOwner::Project => Ok(&mut manifest.links),
+        LinkOwner::Document(id) => {
+            let index = document_index(manifest, &id)?;
+            Ok(&mut manifest.documents[index].links)
+        }
+    }
+}
+
+fn require_envelope_path(path: &ProjectPath, id: &str) -> Result<()> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("circad"))
+    {
+        return Err(Error::UnsupportedRepresentation(id.into()));
+    }
+    Ok(())
+}

@@ -1,0 +1,27 @@
+[package]
+name = "cirnet-project-manager"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Engineering project lifecycle and logical organization for CIRNETLAB"
+license-file = "LICENSE"
+
+[features]
+default = ["native"]
+native = ["cirnet-format-project/native", "dep:tempfile"]
+
+[dependencies]
+cirnet-format-project = { version = "=0.2.0", git = "https://github.com/cirnetlab/cirnet-format-project.git", rev = "ce25902acb6b68f046e3c23248648cce3e26a076", default-features = false }
+tempfile = { version = "3.27", optional = true }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+tempfile = "3.27"
+
+[[bench]]
+name = "workloads"
+harness = false
+required-features = ["native"]
+
