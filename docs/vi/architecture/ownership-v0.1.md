@@ -57,5 +57,10 @@ sửa byte tài liệu trong khi digest manifest và lịch sử công bố củ
 quan sát giữ nguyên. Quan sát không cấp quyền truy cập và không bảo đảm
 lưu giữ byte lịch sử.
 
+Snapshot dự án lưu giữ dùng gói Format đã xác minh và digest riêng của gói
+theo chính sách lưu giữ do bên gọi kiểm soát. Khôi phục snapshot mở phiên
+mới với nội dung dự án lịch sử. Xem
+[vòng đời snapshot lưu giữ](../guides/lifecycle.md#bản-sao-dự-án-và-snapshot-lưu-giữ).
+
 <!-- source: docs/en/architecture/ownership-v0.1.md -->
-<!-- source-sha256: ccf3a7b3e8b7dc12f78aad2124acadb3289204d6a48da442bb792dc2ff152449 -->
+<!-- source-sha256: fb46cc4c02f3c3dc4bc2c23a9dfa314baeee2f5aba319711f3227ae0ca825e1b -->

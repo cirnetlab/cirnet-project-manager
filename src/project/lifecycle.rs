@@ -18,7 +18,7 @@ use crate::{
 use std::{
     collections::VecDeque,
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
     ops::ControlFlow,
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
@@ -356,6 +356,11 @@ impl ProjectSession {
         Ok(package::export_file(path, &self.storage, compression)?)
     }
 
+    pub(crate) fn write_snapshot_archive(&self, sink: impl Write + Seek) -> Result<()> {
+        package::export(sink, &self.storage, Compression::Stored)?;
+        Ok(())
+    }
+
     /// Publish a new package and preserve the Format Core durability report.
     pub fn export_package_with_outcome(
         &self,
@@ -443,6 +448,61 @@ impl ProjectSession {
             })?;
         let mut import = Self::verify_import(archive, scratch_parent, *self.limits())?;
         Ok(import.publish(destination, |_| ControlFlow::Continue(()))?)
+    }
+
+    /// Publish an independent project with a fresh project ID and the same scoped resource IDs.
+    /// The source is untouched. Scratch holds a private, verified working copy during the fork.
+    pub fn duplicate_project(
+        &self,
+        project_id: impl Into<String>,
+        destination: impl AsRef<Path>,
+        scratch_parent: impl AsRef<Path>,
+    ) -> Result<ImportedProject> {
+        let mut manifest = self.manifest().clone();
+        let project_id = project_id.into();
+        if project_id == manifest.project_id {
+            return Err(crate::format::Error::Conflict("duplicate project identity".into()).into());
+        }
+        manifest.project_id = project_id;
+        manifest.to_bytes(self.limits())?;
+        let scratch_parent = scratch_parent.as_ref();
+        let scratch = tempfile::tempdir_in(scratch_parent).map_err(|source| Error::Io {
+            operation: "create private project duplication scratch",
+            source,
+        })?;
+        let copy = scratch.path().join("working-copy");
+        let _copy = self.save_as(&copy, scratch.path())?;
+
+        // Choose an unused manifest filename in the private copy. Format Core owns the
+        // subsequent manifest write and rechecks the referenced files.
+        let reservation = tempfile::Builder::new()
+            .prefix("cirnet-duplicate-")
+            .suffix(".cirproj")
+            .tempfile_in(&copy)
+            .map_err(|source| Error::Io {
+                operation: "reserve duplicate manifest name",
+                source,
+            })?;
+        let manifest_path = reservation.path().to_path_buf();
+        reservation.close().map_err(|source| Error::Io {
+            operation: "release duplicate manifest name",
+            source,
+        })?;
+        let project =
+            Project::create_with_outcome(manifest_path, manifest, *self.limits())?.project;
+        Self::from_storage(project).save_as(destination, scratch.path())
+    }
+
+    /// Bind a new session to a relocated manifest with the same exact revision.
+    /// Domain files remain lazy. Use read contexts to check individual resource revisions.
+    pub fn reopen_relocated(&self, manifest: impl AsRef<Path>) -> Result<Self> {
+        let relocated = Self::open(manifest, *self.limits())?;
+        if relocated.content_revision() != self.content_revision() {
+            return Err(
+                crate::format::Error::Conflict("relocated manifest revision".into()).into(),
+            );
+        }
+        Ok(relocated)
     }
 }
 

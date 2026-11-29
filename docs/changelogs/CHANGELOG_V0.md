@@ -6,6 +6,11 @@
 
 ### Added
 
+- Capture, reopen and restore caller-retained project archives with an
+  exact snapshot digest and Format Core publication outcomes.
+- Duplicate a project under a fresh project ID while preserving scoped
+  resource IDs, and reopen a relocated manifest at its exact revision.
+
 - Register Profile 1.1 CAD containers in CAD Models and keep legacy `.circad`
   assets available for byte-preserving transfer or explicit same-ID promotion.
 - Inspect CAD with a seekable source, validate with owner codecs, and use

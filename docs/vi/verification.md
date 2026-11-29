@@ -56,6 +56,10 @@ sau này, ghi định danh và kết quả quan sát vào một hồ sơ kiểm 
 ghi các phép kiểm tra cục bộ với Git pin Format đã sửa. Báo cáo ghi riêng
 trạng thái CI và nghiệm thu của người phụ trách.
 
+[Báo cáo kiểm chứng nền tảng kỹ thuật](../history/v0.1.0-engineering-foundation-qualification.md)
+ghi ứng viên Format có kiểu, kiểm tra snapshot của Manager và benchmark so
+sánh cho cặp mã cục bộ.
+
 ## Kiểm chứng ứng viên Format cục bộ
 
 Giữ revision Git đã công bố và lockfile đang theo dõi trong lúc thay đổi
@@ -67,9 +71,17 @@ MSRV, kiểm tra WASM và consumer đại diện với cấu hình đó. Để �
 bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dependency
 đã kiểm tra vào báo cáo kiểm chứng.
 
+Khi chọn ứng viên Format kỹ thuật cục bộ, chạy riêng bài kiểm thử snapshot
+liên định dạng. Khóa codec dùng trong bài kiểm thử chưa có ở Git pin
+lịch sử.
+
+```sh
+cargo test --locked --test snapshot candidate_format_schematic_round_trips_through_manager_snapshot -- --ignored
+```
+
 Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
 được ghim và làm mới lockfile Manager bằng `cargo update -p cirnet-format-project`.
 Rà soát diff của lockfile rồi lặp lại kiểm tra hai Core với revision Git đó.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: bea67e72cdb43a500d4cc09b702f8372b1803246fe95a40b3adfc167e8fbb12d -->
+<!-- source-sha256: 4e47d3d377e82634d033d371ee9cc29530bf6ddedae105677b102f8af87240f6 -->

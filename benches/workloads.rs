@@ -29,7 +29,7 @@ fn main() {
         SAMPLES,
         std::thread::available_parallelism().map_or(1, usize::from),
     );
-    println!("Stored package export and Save As: {TRANSFER_SAMPLES} samples after one warm-up.");
+    println!("Stored export, Save As and snapshots: {TRANSFER_SAMPLES} samples after one warm-up.");
     for (docs, asset_mib) in [(20, 1), (200, 8), (1_000, 32)] {
         run(scratch.path(), docs, asset_mib);
     }
@@ -144,6 +144,14 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
                 assert!(copy.warning.is_none());
                 black_box(copy.session)
             });
+            let snapshot = measure(&mut times.snapshot_capture, record, || {
+                let path = scratch.join(format!("{docs}-snapshot-{trial}.cirpkg"));
+                session.capture_snapshot(path).unwrap().snapshot
+            });
+            let restored = scratch.join(format!("{docs}-restore-{trial}"));
+            measure(&mut times.snapshot_restore, record, || {
+                snapshot.restore(&restored, scratch).unwrap()
+            });
         }
     }
 
@@ -168,6 +176,8 @@ fn run(scratch: &Path, docs: usize, asset_mib: usize) {
         ("Graph plus tree refresh", times.tree_refresh_total),
         ("Stored package export", times.export),
         ("Save As", times.save_as),
+        ("Snapshot capture", times.snapshot_capture),
+        ("Snapshot restore", times.snapshot_restore),
     ] {
         summary(label, values);
     }
@@ -239,6 +249,8 @@ struct Samples {
     buffered_read_set: Vec<f64>,
     export: Vec<f64>,
     save_as: Vec<f64>,
+    snapshot_capture: Vec<f64>,
+    snapshot_restore: Vec<f64>,
 }
 
 fn measure<T>(samples: &mut Vec<f64>, record: bool, task: impl FnOnce() -> T) -> T {

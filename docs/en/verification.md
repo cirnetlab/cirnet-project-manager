@@ -55,6 +55,10 @@ The [final integration qualification](../history/v0.1.0-final-integration-qualif
 records the local checks with the corrected Format Git pin. Review the
 separate CI and human acceptance gates in that record.
 
+The [engineering foundation qualification](../history/v0.1.0-engineering-foundation-qualification.md)
+records the typed Format candidate, Manager snapshot checks and comparative
+benchmarks for the local pair.
+
 ## Qualify a local Format candidate
 
 Keep the published Git pin and tracked lockfile while Format changes await
@@ -66,6 +70,14 @@ manifest, then run the native, portable, MSRV, WASM check and representative
 consumer against that overlay. Keep the local paths outside the tracked
 configuration. Record the source hashes, tested revisions and dependency
 identities in the qualification report.
+
+With the local engineering Format candidate selected, explicitly run the
+cross-format snapshot test. Its codec key is unavailable at the historical
+Git pin.
+
+```sh
+cargo test --locked --test snapshot candidate_format_schematic_round_trips_through_manager_snapshot -- --ignored
+```
 
 After the exact Format source is approved and available on Git, update the
 pin and refresh the Manager lockfile with `cargo update -p cirnet-format-project`.

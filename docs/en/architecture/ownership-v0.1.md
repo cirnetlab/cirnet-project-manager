@@ -56,3 +56,8 @@ validated manifest digest at a session point. A different writer can
 change document bytes while the manifest digest and the observing
 session's publication history stay stable. The observation grants no
 access and carries no guarantee of historical byte retention.
+
+A retained project snapshot uses a verified Format package and a separate
+archive digest under caller-controlled retention. Restoring it creates a
+fresh session with the historical project contents. See the
+[retained snapshot lifecycle](../guides/lifecycle.md#project-copies-and-retained-snapshots).

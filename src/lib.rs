@@ -10,6 +10,8 @@ pub mod tree;
 
 #[cfg(feature = "native")]
 pub mod command;
+#[cfg(feature = "native")]
+mod snapshot;
 
 pub use error::{Error, Result};
 pub use project::{DocumentRepresentation, EngineeringProject, ResourceCapability};
@@ -27,3 +29,5 @@ pub use command::{
 pub use project::{
     CreatedProject, FilePublication, ImportedProject, PreparedImport, ProjectSession, ReadContext,
 };
+#[cfg(feature = "native")]
+pub use snapshot::{CapturedSnapshot, ProjectSnapshot};

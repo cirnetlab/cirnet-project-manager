@@ -135,5 +135,30 @@ Khi có cảnh báo, kiểm tra đích đã hiển thị trước khi thử lạ
 `create_reported` và `export_package_reported` hiện có vẫn trả về kết quả
 tương thích `FilePublication`.
 
+## Bản sao dự án và snapshot lưu giữ
+
+`save_as` công bố bản làm việc với định danh dự án gốc.
+`duplicate_project` yêu cầu ID dự án mới. Phương thức giữ ID tài nguyên
+và byte chính xác của tài liệu và tài sản trong dự án mới. Cả hai thao tác
+dùng luồng công bố gói đã xác minh với đích mới. Sau khi di chuyển thư mục
+làm việc, `reopen_relocated` kiểm tra revision manifest chính xác và mở
+phiên mới tại đường dẫn được cung cấp. Nội dung kỹ thuật được tải khi cần.
+
+`capture_snapshot` chuẩn bị gói Format Core Stored, băm gói trong vùng
+staging rồi đặt gói vào đường dẫn `.cirpkg` mới. Giữ tệp và digest trong vùng lưu trữ
+do bên gọi quản lý trong suốt thời gian cần khôi phục revision. Chọn chính
+sách lưu giữ và xóa gói hết hạn qua vùng lưu trữ đó. Mỗi thành phần gói có
+số byte và digest nội dung chính xác riêng. Digest của gói khác với
+revision của phiên và revision của manifest. Thao tác ghi snapshot trả riêng
+revision manifest nguồn chính xác. Thao tác khôi phục dựng manifest chuẩn hóa
+của gói, nên định dạng trình bày không chuẩn của manifest làm việc có thể đổi.
+Kết quả công bố báo độ bền của thư mục riêng với trạng thái đã đặt gói ở đích.
+
+Mở lại gói đã lưu qua `ProjectSnapshot::open` với digest đã ghi. `restore`
+kiểm tra bản sao riêng có giới hạn dung lượng của gói rồi dùng luồng nhập
+đã xác minh để công bố vào thư mục làm việc mới. Phiên mới giữ định danh
+dự án lịch sử. Dùng `duplicate_project` khi cần một bản khôi phục mang
+định danh dự án mới.
+
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: 9bff548f6701c8033624e1955d5a25a987ab60acc3a3c44a44b4ef9295babfd6 -->
+<!-- source-sha256: 1f52985c1b3c7054275c653d1a07f9c290aed9950a70f5151b7e8111732afb78 -->

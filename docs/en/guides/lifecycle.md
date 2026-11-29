@@ -138,3 +138,30 @@ export on the same project.
 Inspect a visible destination after a warning before retrying. The existing
 `create_reported` and `export_package_reported` still expose the
 `FilePublication` compatibility result.
+
+## Project copies and retained snapshots
+
+`save_as` publishes a working copy under the original project identity.
+`duplicate_project` requires a fresh project ID. It preserves resource IDs
+and exact document and asset bytes inside that new project. Both operations
+use verified package publication and a new destination. After moving a
+working directory, `reopen_relocated` checks the exact manifest revision
+and starts a fresh session at the supplied path. It loads engineering
+content on demand.
+
+`capture_snapshot` prepares a Stored Format Core package, hashes the staged
+archive and installs it at a new `.cirpkg` path. Keep the file and digest in
+caller-owned storage for as long as the revision must be restorable. Choose
+the retention policy and remove expired archives through that storage.
+Package members have their own exact byte counts and content digests.
+The archive digest is distinct from a session revision and a manifest
+revision. Capture returns the exact source manifest revision separately.
+Restore reconstructs the canonical package manifest, so noncanonical
+working manifest formatting can change. The publication outcome reports
+directory durability independently from whether the archive was installed.
+
+Reopen a retained archive using `ProjectSnapshot::open` with its saved digest.
+`restore` checks a private bounded copy of the archive before using the
+verified import workflow to publish to a new working directory. The new
+session keeps the historical project identity. Restore a branch as a new
+identity with `duplicate_project`.
