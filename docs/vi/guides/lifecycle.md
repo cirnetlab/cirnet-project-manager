@@ -55,6 +55,17 @@ tập đọc và được băm mà không dùng ngân sách bộ đệm này.
 sách bộ đệm. Khi quan sát hoặc di chuyển CAD theo luồng có giới hạn, dùng
 ngữ cảnh chỉ gồm revision.
 
+Dùng `ProjectSession::read_projection_context` để thu thập tài liệu kỹ
+thuật được chọn, các phụ thuộc cứng và sơ đồ được cụm lắp ráp tham chiếu.
+Ngữ cảnh mượn manifest của phiên và sở hữu tập đọc có giới hạn. API cung
+cấp SHA-256 chính xác và byte tài liệu kỹ thuật. Tài sản liên quan được
+băm theo luồng. Định dạng chưa hiểu vẫn dùng API đọc và vận chuyển hiện có.
+
+Để cập nhật thư viện cùng các tài liệu phụ thuộc, thu thập chúng trong một
+tập đọc. Cập nhật digest phụ thuộc, chọn đường dẫn mới cho từng tài liệu
+được sửa và cung cấp manifest mới trong cùng `ChangeSet`. Gọi
+`apply_changes_report` với ngữ cảnh đó rồi cập nhật cây logic từ kết quả.
+
 `DuplicateDocument` sao chép envelope JSON được hỗ trợ dưới ID đăng ký
 mới. Validator đích của bên sở hữu có thể từ chối định danh bên trong.
 Dùng `DuplicateDocumentWith` cùng phép biến đổi tường minh do bên sở hữu
@@ -155,10 +166,12 @@ của gói, nên định dạng trình bày không chuẩn của manifest làm v
 Kết quả công bố báo độ bền của thư mục riêng với trạng thái đã đặt gói ở đích.
 
 Mở lại gói đã lưu qua `ProjectSnapshot::open` với digest đã ghi. `restore`
-kiểm tra bản sao riêng có giới hạn dung lượng của gói rồi dùng luồng nhập
-đã xác minh để công bố vào thư mục làm việc mới. Phiên mới giữ định danh
+băm dữ liệu trong lúc tạo bản sao riêng có giới hạn dung lượng, rồi dùng
+luồng nhập đã xác minh để công bố vào thư mục làm việc mới.
+`capture_snapshot_with_progress` và `restore_with_progress` hỗ trợ hủy
+hợp tác trước khi công bố. Phiên mới giữ định danh
 dự án lịch sử. Dùng `duplicate_project` khi cần một bản khôi phục mang
 định danh dự án mới.
 
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: 1f52985c1b3c7054275c653d1a07f9c290aed9950a70f5151b7e8111732afb78 -->
+<!-- source-sha256: daf9cefd44a6be4321251c62278339cff07c79cfa36422290cbc69d65261f27e -->

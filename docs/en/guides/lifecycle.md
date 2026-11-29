@@ -55,6 +55,20 @@ limit and are hashed without using this buffer budget.
 budget. Use a revision-only context for bounded CAD observation and
 relocation.
 
+Use `ProjectSession::read_projection_context` to capture supported engineering
+roots with their hard dependencies and schematic references from assemblies.
+The context borrows the session manifest and owns a bounded read set. It
+provides exact SHA-256 tokens and buffered engineering documents. Related
+assets are hashed without buffering their payloads. Unknown representations
+remain available through the existing transport and inspection APIs.
+
+For a coordinated library update, capture the library and affected documents
+with one read set. Prepare the corrected dependency digests, use fresh file
+paths for the revised documents, and set the replacement manifest in the
+same `ChangeSet`. Apply it with `apply_changes_report` and the captured
+context. Pass the committed outcome to the logical tree before using its
+updated observations.
+
 `DuplicateDocument` copies a supported JSON envelope under a new
 registry ID. The destination owner validator may reject its internal
 identities. Use `DuplicateDocumentWith` and an explicit owner transform
@@ -161,7 +175,9 @@ working manifest formatting can change. The publication outcome reports
 directory durability independently from whether the archive was installed.
 
 Reopen a retained archive using `ProjectSnapshot::open` with its saved digest.
-`restore` checks a private bounded copy of the archive before using the
-verified import workflow to publish to a new working directory. The new
+`restore` hashes the archive as it stages a private bounded copy, then uses
+the verified import workflow to publish to a new working directory.
+`capture_snapshot_with_progress` and `restore_with_progress` accept
+cooperative cancellation before installation. The new
 session keeps the historical project identity. Restore a branch as a new
 identity with `duplicate_project`.

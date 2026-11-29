@@ -6,6 +6,10 @@
 
 ### Added
 
+- Capture bounded engineering projections with project and resource revisions.
+- Exercise coordinated library, schematic and assembly updates in a five-format project.
+- Support cancellation during retained snapshot capture and restoration.
+
 - Capture, reopen and restore caller-retained project archives with an
   exact snapshot digest and Format Core publication outcomes.
 - Duplicate a project under a fresh project ID while preserving scoped
@@ -26,7 +30,8 @@
 - Document the CAD migration validation contract and how to qualify the
   corrected Format candidate with an isolated dependency selection.
 
-- Pin Format Core 0.2.0 at `fc3c22251601afb53a562e3da0055e389ca89676` with CAD migration source validation.
+- Pin Format Core 0.2.0 at `96be1206534e337b2b05f7942aeb2474a3a56cf6` for authored engineering schema 1.1.
+- Hash retained archives during private staging before verified import.
 - Capture artifact reference digests without retaining document payloads.
 
 ### Fixed

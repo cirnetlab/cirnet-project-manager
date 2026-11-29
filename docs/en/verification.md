@@ -2,7 +2,7 @@
 
 Run from the repository root with the tracked Git pin and lockfile.
 Project Manager 0.1.0 selects Format Core `=0.2.0` at
-`fc3c22251601afb53a562e3da0055e389ca89676` with dependency default features
+`96be1206534e337b2b05f7942aeb2474a3a56cf6` with dependency default features
 disabled. The Manager's default `native` feature enables Format Core's
 `native` feature. `--no-default-features` selects the portable Manager.
 
@@ -59,26 +59,17 @@ The [engineering foundation qualification](../history/v0.1.0-engineering-foundat
 records the typed Format candidate, Manager snapshot checks and comparative
 benchmarks for the local pair.
 
-## Qualify a local Format candidate
+The [unified foundation qualification](../history/v0.1.0-unified-foundation-qualification.md)
+records the Project Manager and Contracts candidate checks with this pin.
 
-Keep the published Git pin and tracked lockfile while Format changes await
-publication. For a two-Core qualification, use a scratch copy of this
-repository and replace only the Format dependency source with the exact
-local checkout. In that scratch lockfile retain all package versions and
-remove the Format Git source line. Verify Cargo metadata resolves the local
-manifest, then run the native, portable, MSRV, WASM check and representative
-consumer against that overlay. Keep the local paths outside the tracked
-configuration. Record the source hashes, tested revisions and dependency
-identities in the qualification report.
+## Qualify a local Format checkout
 
-With the local engineering Format candidate selected, explicitly run the
-cross-format snapshot test. Its codec key is unavailable at the historical
-Git pin.
+If the exact Git revision is missing from the Cargo cache, qualify the clean
+local checkout at that commit in a scratch copy of the Manager. Replace only
+the Format dependency source in the scratch manifest and remove its Git
+source line in the scratch lockfile. Verify Cargo metadata and the feature
+graph before running the same checks. Report exact Git resolution separately.
 
-```sh
-cargo test --locked --test snapshot candidate_format_schematic_round_trips_through_manager_snapshot -- --ignored
-```
-
-After the exact Format source is approved and available on Git, update the
-pin and refresh the Manager lockfile with `cargo update -p cirnet-format-project`.
-Review the lockfile diff and repeat the two-Core checks with that Git pin.
+The ordinary native test suite includes the retained schematic regression
+and the authored five-format project. The latter exercises dependency
+conflicts, coordinated writes, tree refresh, verification, and restoration.

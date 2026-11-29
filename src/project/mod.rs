@@ -11,4 +11,4 @@ pub use lifecycle::{
     CreatedProject, FilePublication, ImportedProject, PreparedImport, ProjectSession,
 };
 #[cfg(feature = "native")]
-pub use read_context::ReadContext;
+pub use read_context::{ProjectionContext, ReadContext};

@@ -2,7 +2,7 @@
 
 Chạy từ thư mục gốc repository với revision Git được ghim và lockfile
 đang được theo dõi. Project Manager 0.1.0 chọn Format Core `=0.2.0` tại
-`fc3c22251601afb53a562e3da0055e389ca89676` và tắt các feature mặc định của
+`96be1206534e337b2b05f7942aeb2474a3a56cf6` và tắt các feature mặc định của
 dependency. Feature `native` mặc định của Manager bật feature `native`
 của Format Core. `--no-default-features` chọn cấu hình portable của Manager.
 
@@ -60,28 +60,20 @@ trạng thái CI và nghiệm thu của người phụ trách.
 ghi ứng viên Format có kiểu, kiểm tra snapshot của Manager và benchmark so
 sánh cho cặp mã cục bộ.
 
-## Kiểm chứng ứng viên Format cục bộ
+[Báo cáo kiểm chứng nền tảng hợp nhất](../history/v0.1.0-unified-foundation-qualification.md)
+ghi kiểm tra ứng viên Manager và Contracts với revision này.
 
-Giữ revision Git đã công bố và lockfile đang theo dõi trong lúc thay đổi
-Format chờ công bố. Để kiểm chứng hai Core, dùng bản sao tạm của kho mã
-này và chỉ thay nguồn dependency Format bằng đúng checkout cục bộ.
-Trong lockfile tạm, giữ các phiên bản gói và bỏ dòng nguồn Git của Format.
-Xác minh Cargo metadata trỏ tới manifest cục bộ rồi chạy native, portable,
-MSRV, kiểm tra WASM và consumer đại diện với cấu hình đó. Để đường dẫn cục
-bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dependency
-đã kiểm tra vào báo cáo kiểm chứng.
+## Kiểm chứng checkout Format cục bộ
 
-Khi chọn ứng viên Format kỹ thuật cục bộ, chạy riêng bài kiểm thử snapshot
-liên định dạng. Khóa codec dùng trong bài kiểm thử chưa có ở Git pin
-lịch sử.
+Nếu cache Cargo thiếu revision Git đã chọn, dùng checkout sạch đúng commit
+trong bản sao tạm của Manager. Chỉ thay nguồn dependency Format trong
+manifest tạm và bỏ dòng nguồn Git tương ứng trong lockfile tạm. Xác minh
+Cargo metadata và đồ thị feature trước khi chạy cùng các bài kiểm tra.
+Báo cáo riêng kết quả phân giải revision Git chính xác.
 
-```sh
-cargo test --locked --test snapshot candidate_format_schematic_round_trips_through_manager_snapshot -- --ignored
-```
-
-Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
-được ghim và làm mới lockfile Manager bằng `cargo update -p cirnet-format-project`.
-Rà soát diff của lockfile rồi lặp lại kiểm tra hai Core với revision Git đó.
+Bộ kiểm thử native thông thường gồm bài hồi quy snapshot sơ đồ và dự án
+tác giả dùng đủ năm định dạng. Bài thứ hai kiểm tra xung đột phụ thuộc,
+ghi phối hợp, cập nhật cây, xác minh gói và khôi phục.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 4e47d3d377e82634d033d371ee9cc29530bf6ddedae105677b102f8af87240f6 -->
+<!-- source-sha256: b4adb7f5dd4c657379a483ef16c8c9d9f6b5f343637c7b7c8ffd2341dd778a35 -->

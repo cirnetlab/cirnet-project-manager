@@ -1,9 +1,11 @@
-use super::{EngineeringProject, ReadContext, model::is_reserved_cad_path};
+use super::{EngineeringProject, ProjectionContext, ReadContext, model::is_reserved_cad_path};
 use crate::{
     ArtifactReference, Command, CommandOutcome, ContentRevision, Error, PreparedCommand, Result,
     RevisionRecord, RevisionRef, command,
     format::{
-        CodecRegistry, DocumentCapabilities, DocumentEntry, Limits, Manifest,
+        CodecRegistry, DocumentCapabilities, DocumentEntry, DocumentRead, Limits, Manifest,
+        Relationship, Resource, ResourceOwner, decode_document,
+        engineering::{EngineeringIndex, EngineeringSchema},
         package::{
             self, Compression, PackageDestinationState, PackageProgress, PackagePublishError,
             VerifiedPackage,
@@ -16,7 +18,7 @@ use crate::{
     },
 };
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     ops::ControlFlow,
@@ -222,6 +224,103 @@ impl ProjectSession {
         })
     }
 
+    /// Capture exact engineering documents and the revision tokens of their
+    /// dependencies. Asset data is streamed for integrity checks.
+    pub fn read_projection_context(
+        &self,
+        roots: &[&str],
+        max_buffered_bytes: u64,
+    ) -> Result<ProjectionContext<'_>> {
+        let manifest = self.manifest();
+        let limits = self.limits();
+        if roots.is_empty() || roots.len() > limits.max_resources {
+            return Err(crate::format::Error::Validation(
+                "invalid engineering projection root count".into(),
+            )
+            .into());
+        }
+        let graph = manifest.resource_graph(limits)?;
+        let mut selected = BTreeSet::new();
+        let mut pending = Vec::new();
+        for &id in roots {
+            let Some(Resource::Document(entry)) = graph.get(id) else {
+                return Err(Error::NotDocument(id.into()));
+            };
+            if EngineeringSchema::for_entry(entry).is_none() {
+                return Err(Error::UnsupportedRepresentation(id.into()));
+            }
+            if !selected.insert(Resource::Document(entry).id()) {
+                return Err(crate::format::Error::Validation(format!(
+                    "duplicate engineering projection root {id}"
+                ))
+                .into());
+            }
+            pending.push(entry);
+        }
+        let roots = selected.iter().map(|id| (*id).to_owned()).collect();
+        while let Some(entry) = pending.pop() {
+            for edge in graph.outgoing(ResourceOwner::Document(&entry.id)) {
+                let is_schematic =
+                    matches!(edge.target, Resource::Document(doc) if doc.kind == "schematic");
+                let relevant = edge.link.relationship.is_hard()
+                    || (entry.kind == "assembly"
+                        && edge.link.relationship == Relationship::Reference
+                        && is_schematic);
+                if relevant
+                    && selected.insert(edge.target.id())
+                    && let Resource::Document(next) = edge.target
+                {
+                    pending.push(next);
+                }
+            }
+        }
+        let ids: Vec<_> = selected.iter().copied().collect();
+        let read = self.read_set_with_buffer_limit(&ids, max_buffered_bytes)?;
+        let mut scope = manifest.clone();
+        scope
+            .documents
+            .retain(|entry| selected.contains(entry.id.as_str()));
+        scope
+            .assets
+            .retain(|entry| selected.contains(entry.id.as_str()));
+        scope
+            .libraries
+            .retain(|entry| selected.contains(entry.id.as_str()));
+        scope
+            .links
+            .retain(|link| selected.contains(link.target.as_str()));
+
+        let mut engineering = EngineeringIndex::new();
+        for entry in &mut scope.documents {
+            entry
+                .links
+                .retain(|link| selected.contains(link.target.as_str()));
+            if EngineeringSchema::for_entry(entry).is_some() {
+                let snapshot = read
+                    .document(&entry.id)
+                    .ok_or_else(|| Error::MissingSnapshot(entry.id.clone()))?;
+                if !matches!(
+                    decode_document(entry, &snapshot.bytes, limits)?,
+                    DocumentRead::Envelope(_)
+                ) {
+                    return Err(Error::UnsupportedRepresentation(entry.id.clone()));
+                }
+                engineering.observe(entry, &snapshot.bytes, limits)?;
+            }
+        }
+        engineering.validate(&scope, limits, |resource| {
+            read.resource_revision(resource.id())
+                .cloned()
+                .ok_or_else(|| crate::format::Error::Missing(resource.id().into()))
+        })?;
+        Ok(ProjectionContext {
+            manifest,
+            limits,
+            roots,
+            read,
+        })
+    }
+
     fn capture_read_context(
         &self,
         capture: impl FnOnce(&Project) -> crate::format::Result<ValidatedReadSet>,
@@ -356,8 +455,12 @@ impl ProjectSession {
         Ok(package::export_file(path, &self.storage, compression)?)
     }
 
-    pub(crate) fn write_snapshot_archive(&self, sink: impl Write + Seek) -> Result<()> {
-        package::export(sink, &self.storage, Compression::Stored)?;
+    pub(crate) fn write_snapshot_archive(
+        &self,
+        sink: impl Write + Seek,
+        progress: impl FnMut(PackageProgress<'_>) -> Cancel,
+    ) -> Result<()> {
+        package::export_with_progress(sink, &self.storage, Compression::Stored, progress)?;
         Ok(())
     }
 
@@ -418,6 +521,18 @@ impl ProjectSession {
     ) -> Result<PreparedImport> {
         Ok(PreparedImport {
             package: package::verify(reader, scratch_parent, limits)?,
+        })
+    }
+
+    /// Verify a package with cooperative cancellation before publication.
+    pub fn verify_import_with_progress(
+        reader: impl Read + Seek,
+        scratch_parent: impl AsRef<Path>,
+        limits: Limits,
+        progress: impl FnMut(PackageProgress<'_>) -> Cancel,
+    ) -> Result<PreparedImport> {
+        Ok(PreparedImport {
+            package: package::verify_with_progress(reader, scratch_parent, limits, progress)?,
         })
     }
 

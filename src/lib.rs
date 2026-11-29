@@ -27,7 +27,8 @@ pub use command::{
 };
 #[cfg(feature = "native")]
 pub use project::{
-    CreatedProject, FilePublication, ImportedProject, PreparedImport, ProjectSession, ReadContext,
+    CreatedProject, FilePublication, ImportedProject, PreparedImport, ProjectSession,
+    ProjectionContext, ReadContext,
 };
 #[cfg(feature = "native")]
 pub use snapshot::{CapturedSnapshot, ProjectSnapshot};

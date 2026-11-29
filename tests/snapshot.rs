@@ -44,6 +44,13 @@ fn retained_snapshot_restores_old_bytes_and_rejects_a_replaced_archive() {
     fs::write(&manifest_path, authored_manifest).unwrap();
     let session = ProjectSession::open(&manifest_path, limits).unwrap();
     let archive = scratch.path().join("revision.cirpkg");
+    assert!(matches!(
+        session.capture_snapshot_with_progress(&archive, |_| std::ops::ControlFlow::Break(())),
+        Err(cirnet_project_manager::Error::Format(
+            cirnet_project_manager::format::Error::Cancelled
+        ))
+    ));
+    assert!(!archive.exists());
     let captured = session.capture_snapshot(&archive).unwrap();
     assert_eq!(
         &captured.source_manifest_revision,
@@ -53,6 +60,15 @@ fn retained_snapshot_restores_old_bytes_and_rejects_a_replaced_archive() {
         ProjectSnapshot::open(&archive, captured.snapshot.revision().clone(), limits).unwrap();
     fs::write(live.join("model.bin"), b"new working model").unwrap();
     let destination = scratch.path().join("restored");
+    assert!(matches!(
+        snapshot.restore_with_progress(&destination, scratch.path(), |_| {
+            std::ops::ControlFlow::Break(())
+        }),
+        Err(cirnet_project_manager::Error::Format(
+            cirnet_project_manager::format::Error::Cancelled
+        ))
+    ));
+    assert!(!destination.exists());
     let restored = snapshot.restore(&destination, scratch.path()).unwrap();
     assert_eq!(restored.session.manifest(), session.manifest());
     assert_ne!(
@@ -129,7 +145,6 @@ fn duplicate_project_publishes_a_new_identity_and_keeps_local_resource_ids() {
 }
 
 #[test]
-#[ignore = "requires the local Format candidate with built-in engineering codecs"]
 fn candidate_format_schematic_round_trips_through_manager_snapshot() {
     use cirnet_project_manager::format::{Document, DocumentEntry};
     use serde_json::json;
@@ -180,6 +195,25 @@ fn candidate_format_schematic_round_trips_through_manager_snapshot() {
             .unwrap()
             .writable
     );
+    {
+        let context = session
+            .read_projection_context(&["drawing"], 16384)
+            .unwrap();
+        assert_eq!(context.manifest(), session.manifest());
+        assert_eq!(context.roots(), ["drawing"]);
+        assert_eq!(context.document("drawing").unwrap().bytes, bytes);
+        assert_eq!(context.resource_revisions().len(), 1);
+        assert!(session.read_projection_context(&["drawing"], 0).is_err());
+    }
+    let drawing_path = live.join("drawings/main.cirsch");
+    let mut future = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+    future["format_version"] = json!("99.0");
+    fs::write(&drawing_path, serde_json::to_vec(&future).unwrap()).unwrap();
+    assert!(matches!(
+        session.read_projection_context(&["drawing"], 16384),
+        Err(cirnet_project_manager::Error::UnsupportedRepresentation(id)) if id == "drawing"
+    ));
+    fs::write(&drawing_path, &bytes).unwrap();
     let retained = session
         .capture_snapshot(scratch.path().join("revision.cirpkg"))
         .unwrap();
