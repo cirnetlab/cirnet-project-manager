@@ -63,6 +63,11 @@ consumer against that overlay. Keep the local paths outside the tracked
 configuration. Record the source hashes, tested revisions and dependency
 identities in the qualification report.
 
+For the CAD migration validation correction, use this isolated path
+selection and verify the resolved source in both feature modes. Record
+the local candidate results separately from the CI evidence for the
+published baseline.
+
 After the exact Format source is approved and available on Git, update the
 pin and refresh the Manager lockfile with `cargo update -p cirnet-format-project`.
 Review the lockfile diff and repeat the two-Core checks with that Git pin.

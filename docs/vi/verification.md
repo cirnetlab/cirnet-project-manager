@@ -63,9 +63,13 @@ MSRV, kiểm tra WASM và consumer đại diện với cấu hình đó. Để �
 bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dependency
 đã kiểm tra vào báo cáo kiểm chứng.
 
+Với bản sửa xác minh migration CAD, dùng cách chọn đường dẫn cô lập
+này và kiểm tra nguồn đã chọn ở cả hai cấu hình feature. Ghi kết quả
+ứng viên cục bộ tách biệt với bằng chứng CI của baseline đã công bố.
+
 Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
 được ghim và làm mới lockfile Manager bằng `cargo update -p cirnet-format-project`.
 Rà soát diff của lockfile rồi lặp lại kiểm tra hai Core với revision Git đó.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 9532c3b39c33d5ae19c6c8c5360cb3faf1ed3c68e51a23d1d5c09478d3fdb558 -->
+<!-- source-sha256: 11c7514cbb28d921246e81f8bb7d43aefb61338faa23fdc16d4f386774e14059 -->

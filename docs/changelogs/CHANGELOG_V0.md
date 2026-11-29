@@ -18,6 +18,9 @@
 
 ### Changed
 
+- Document the CAD migration validation contract and how to qualify the
+  corrected Format candidate with an isolated dependency selection.
+
 - Pin Format Core 0.2.0 at `1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` for the CAD container APIs.
 - Capture artifact reference digests without retaining document payloads.
 

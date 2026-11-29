@@ -92,6 +92,11 @@ ký và chuyển tài liệu CAD đã đăng ký. Di chuyển CAD dùng cơ sở
 revision và xác minh bản sao nguyên byte. Chỉnh sửa CAD, nhân bản định danh
 chuyên ngành, cây feature và ngữ nghĩa khớp thuộc bên sở hữu CAD.
 
+Khi migration schema CAD, Format Core được chọn quyết định quy tắc xác minh.
+Dùng revision Format đã kiểm chứng khả năng xác minh nguồn, bước chuyển
+đã đăng ký và đích trước khi công bố. Dùng các API báo cáo để chuyển
+lỗi từ chối gốc và trạng thái phục hồi cho bên gọi.
+
 ## Công bố giao dịch và quan sát cây
 
 `CommandOutcome` mang revision phiên và kết quả giao dịch Format, gồm
@@ -131,4 +136,4 @@ Khi có cảnh báo, kiểm tra đích đã hiển thị trước khi thử lạ
 tương thích `FilePublication`.
 
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: 79d4717ce2251b3f2fe368883331a87a2eb65aecf5189005cdc271f1f39b8c96 -->
+<!-- source-sha256: 9bff548f6701c8033624e1955d5a25a987ab60acc3a3c44a44b4ef9295babfd6 -->

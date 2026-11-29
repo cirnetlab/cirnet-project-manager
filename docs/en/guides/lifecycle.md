@@ -95,6 +95,12 @@ revision-only basis and verifies a byte-exact copy. CAD editing, duplication
 of domain identities, feature trees and joint semantics belong to the CAD
 owner.
 
+For CAD schema migrations, the selected Format Core supplies the
+validation semantics. Use a qualified Format revision that validates the
+source, the registered transition and the target before publication.
+Use the report APIs to carry the exact rejection and its recovery status
+to the caller.
+
 ## Transaction publication and tree observations
 
 `CommandOutcome` carries the session revision and the Format transaction
