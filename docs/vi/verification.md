@@ -2,7 +2,7 @@
 
 Chạy từ thư mục gốc repository với revision Git được ghim và lockfile
 đang được theo dõi. Project Manager 0.1.0 chọn Format Core `=0.2.0` tại
-`96be1206534e337b2b05f7942aeb2474a3a56cf6` và tắt các feature mặc định của
+`ac2281a1af411ecb9a8478ba0bcc72f77da72399` và tắt các feature mặc định của
 dependency. Feature `native` mặc định của Manager bật feature `native`
 của Format Core. `--no-default-features` chọn cấu hình portable của Manager.
 
@@ -61,7 +61,7 @@ ghi ứng viên Format có kiểu, kiểm tra snapshot của Manager và benchma
 sánh cho cặp mã cục bộ.
 
 [Báo cáo kiểm chứng nền tảng hợp nhất](../history/v0.1.0-unified-foundation-qualification.md)
-ghi kiểm tra ứng viên Manager và Contracts với revision này.
+ghi các phép kiểm tra ứng viên Manager và Contracts với revision Format trước đó.
 
 ## Kiểm chứng checkout Format cục bộ
 
@@ -76,4 +76,4 @@ tác giả dùng đủ năm định dạng. Bài thứ hai kiểm tra xung độ
 ghi phối hợp, cập nhật cây, xác minh gói và khôi phục.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: b4adb7f5dd4c657379a483ef16c8c9d9f6b5f343637c7b7c8ffd2341dd778a35 -->
+<!-- source-sha256: 68468f64c09268d52ebc9052594f6005e431daa0502c0082c80ab779876512cf -->

@@ -2,7 +2,7 @@
 
 Run from the repository root with the tracked Git pin and lockfile.
 Project Manager 0.1.0 selects Format Core `=0.2.0` at
-`96be1206534e337b2b05f7942aeb2474a3a56cf6` with dependency default features
+`ac2281a1af411ecb9a8478ba0bcc72f77da72399` with dependency default features
 disabled. The Manager's default `native` feature enables Format Core's
 `native` feature. `--no-default-features` selects the portable Manager.
 
@@ -60,7 +60,7 @@ records the typed Format candidate, Manager snapshot checks and comparative
 benchmarks for the local pair.
 
 The [unified foundation qualification](../history/v0.1.0-unified-foundation-qualification.md)
-records the Project Manager and Contracts candidate checks with this pin.
+records the Project Manager and Contracts candidate checks at the earlier Format revision.
 
 ## Qualify a local Format checkout
 

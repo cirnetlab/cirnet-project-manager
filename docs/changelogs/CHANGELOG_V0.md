@@ -36,6 +36,9 @@
 
 ### Fixed
 
+- Pin Format Core to `ac2281a` for the checked engineering decode API used
+  by projection contexts.
+
 - Verify that rejecting an invalid CAD migration source preserves Manager
   revisions, original bytes and recovery diagnostics.
 
