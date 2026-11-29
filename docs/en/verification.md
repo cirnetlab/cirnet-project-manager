@@ -2,7 +2,7 @@
 
 Run from the repository root with the tracked Git pin and lockfile.
 Project Manager 0.1.0 selects Format Core `=0.2.0` at
-`7bb9b3fa656663f2d754d47e9ae266ac624ebbd6` with dependency default features
+`1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` with dependency default features
 disabled. The Manager's default `native` feature enables Format Core's
 `native` feature. `--no-default-features` selects the portable Manager.
 

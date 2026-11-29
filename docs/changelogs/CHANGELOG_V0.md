@@ -18,7 +18,7 @@
 
 ### Changed
 
-- Pin Format Core 0.2.0 at `7bb9b3fa656663f2d754d47e9ae266ac624ebbd6`.
+- Pin Format Core 0.2.0 at `1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` for the CAD container APIs.
 - Capture artifact reference digests without retaining document payloads.
 
 ### Fixed
