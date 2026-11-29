@@ -52,7 +52,8 @@ byte tài liệu, chẳng hạn kiểm tra, nhân bản hoặc di chuyển tài 
 hạn hiện có của dự án. Tài nguyên native được tính vào giới hạn tổng của
 tập đọc và được băm mà không dùng ngân sách bộ đệm này.
 `ProjectSession::read_set` dùng giới hạn tổng số byte của dự án làm ngân
-sách bộ đệm.
+sách bộ đệm. Khi quan sát hoặc di chuyển CAD theo luồng có giới hạn, dùng
+ngữ cảnh chỉ gồm revision.
 
 `DuplicateDocument` sao chép envelope JSON được hỗ trợ dưới ID đăng ký
 mới. Validator đích của bên sở hữu có thể từ chối định danh bên trong.
@@ -60,6 +61,36 @@ Dùng `DuplicateDocumentWith` cùng phép biến đổi tường minh do bên s�
 cung cấp cho ID chuyên ngành và tham chiếu nội bộ. Bên sở hữu nhận đăng ký
 cũ và mới. Manager giữ phần mở rộng được bảo vệ cùng biểu diễn đã chọn,
 rồi Format xác thực byte kết quả. Có thể di chuyển tài liệu opaque nguyên byte.
+
+## Vòng đời tài liệu CAD
+
+Chọn Manifest 1.1 tường minh bằng `format::CAD_MANIFEST_FORMAT_VERSION` trên
+manifest trước khi tạo dự án hoặc qua lô thay đổi Format tường minh. Đăng
+ký `.circad` do bên sở hữu tạo bằng `Command::RegisterDocument` và
+`DocumentEntry` loại `cad` có khai báo `DocumentEntry::declare_cad_container`.
+Cung cấp codec phù hợp có quyền ghi của bên sở hữu khi đăng ký và dùng
+`SaveDocument`. Phiên bản schema CAD trong mục đăng ký phải khớp header
+container. Tham chiếu mô hình từ lắp ráp `.cir3d` bằng ID tài nguyên dự án.
+
+Tài nguyên cũ giữ nguyên byte và khả năng opaque trong CAD Models. Để
+chuyển container tương thích hiện có thành tài liệu, thu thập ngữ cảnh đọc
+chỉ gồm revision và gọi `Command::PromoteCadAsset { entry }` với cùng ID và
+đường dẫn. Giao dịch chọn Manifest 1.1 và giữ dữ liệu mở rộng trong sổ
+đăng ký. Format Core xác minh nội dung bắt buộc trước khi đổi mục đăng ký.
+Bên sở hữu vẫn chịu trách nhiệm xác thực chuyên ngành.
+
+Gọi `ProjectSession::open_cad_document` rồi dùng bộ đọc CAD của Format để
+tải trước metadata. `ProjectSession::inspect_document` xác minh nội dung
+bắt buộc trước khi báo khả năng cấu trúc và codec.
+`ProjectSession::validate_cad_document` gọi tường minh trình xác thực của
+bên sở hữu. Trong cây logic, `ProjectTree::observe_cad_document` dùng ngữ
+cảnh đọc chỉ gồm revision và gắn với phiên. Cây có thể báo kết quả quan
+sát mà không cần giữ toàn bộ tài liệu CAD trong bộ đệm.
+
+Dùng các lệnh vòng đời và đóng gói hiện có để đổi tên, di chuyển, bỏ đăng
+ký và chuyển tài liệu CAD đã đăng ký. Di chuyển CAD dùng cơ sở chỉ gồm
+revision và xác minh bản sao nguyên byte. Chỉnh sửa CAD, nhân bản định danh
+chuyên ngành, cây feature và ngữ nghĩa khớp thuộc bên sở hữu CAD.
 
 ## Công bố giao dịch và quan sát cây
 
@@ -100,4 +131,4 @@ Khi có cảnh báo, kiểm tra đích đã hiển thị trước khi thử lạ
 tương thích `FilePublication`.
 
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: ca7de5175dbaed358da42194e994ab6039901e50b2fa4d57b52d34e32612dddf -->
+<!-- source-sha256: 79d4717ce2251b3f2fe368883331a87a2eb65aecf5189005cdc271f1f39b8c96 -->

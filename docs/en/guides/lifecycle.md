@@ -52,7 +52,8 @@ bytes, such as inspection, duplication or document relocation. Its
 existing project limits. Native assets count against the total read-set
 limit and are hashed without using this buffer budget.
 `ProjectSession::read_set` uses the project's total byte limit as its buffer
-budget.
+budget. Use a revision-only context for bounded CAD observation and
+relocation.
 
 `DuplicateDocument` copies a supported JSON envelope under a new
 registry ID. The destination owner validator may reject its internal
@@ -61,6 +62,38 @@ for domain-level IDs and local references. The owner receives the old
 and new registrations. The manager preserves protected extensions and
 the selected representation, then Format validates the resulting bytes.
 Opaque documents can relocate byte-exactly.
+
+## CAD document lifecycle
+
+Opt in to Manifest 1.1 using `format::CAD_MANIFEST_FORMAT_VERSION` on the
+manifest before creating the project or through an explicit Format change
+set. Register an owner-authored `.circad` with `Command::RegisterDocument`
+and a `DocumentEntry` of kind `cad` marked with
+`DocumentEntry::declare_cad_container`. Supply the matching writable owner
+codec for registration and `SaveDocument`. The CAD schema version in the
+entry matches the container header. Use the project resource ID for a
+`.cir3d` assembly reference.
+
+A legacy asset keeps its original bytes and opaque capability in CAD Models.
+To promote an existing compatible container, capture a revision-only read
+context and issue `Command::PromoteCadAsset { entry }` with the same ID and
+path. The transaction selects Manifest 1.1 and preserves existing registry
+extensions. Format Core verifies the required content before changing the
+registry entry. Domain validity still requires the owner validator.
+
+Call `ProjectSession::open_cad_document` and use the Format CAD reader for
+metadata-first loading. `ProjectSession::inspect_document` verifies required
+content before reporting its structural and codec capabilities.
+`ProjectSession::validate_cad_document` invokes the owner validator
+explicitly. For the logical tree, `ProjectTree::observe_cad_document` uses
+a session-bound revision-only read context. This lets the tree report an
+observation without buffering the entire CAD document.
+
+Rename, relocate, unregister and transfer a registered CAD document with
+the existing lifecycle and package commands. CAD relocation uses a
+revision-only basis and verifies a byte-exact copy. CAD editing, duplication
+of domain identities, feature trees and joint semantics belong to the CAD
+owner.
 
 ## Transaction publication and tree observations
 

@@ -3,7 +3,7 @@ use crate::{
     ArtifactReference, Command, CommandOutcome, ContentRevision, Error, PreparedCommand, Result,
     RevisionRecord, RevisionRef, command,
     format::{
-        CodecRegistry, DocumentCapabilities, Limits, Manifest,
+        CodecRegistry, DocumentCapabilities, DocumentEntry, Limits, Manifest,
         package::{
             self, Compression, PackageDestinationState, PackageProgress, PackagePublishError,
             VerifiedPackage,
@@ -134,19 +134,17 @@ impl ProjectSession {
         Ok(self.storage.read_document(id)?)
     }
 
-    /// Inspect an authored document on demand with the supplied owner registry.
-    /// An asset, or a future CAD container, never receives editing capabilities here.
+    /// Check a registered document's capabilities with the supplied owner registry.
+    /// Native CAD inspection streams required content. Domain validation is an explicit operation.
     pub fn inspect_document(
         &self,
         id: &str,
         registry: &CodecRegistry,
     ) -> Result<DocumentCapabilities> {
-        let entry = self
-            .manifest()
-            .documents
-            .iter()
-            .find(|entry| entry.id == id)
-            .ok_or_else(|| Error::NotDocument(id.into()))?;
+        let entry = self.document_entry(id)?;
+        if self.manifest().is_cad_document(entry) {
+            return Ok(self.storage.inspect_cad_document(id, registry)?);
+        }
         if is_reserved_cad_path(&entry.path) {
             return Err(Error::UnsupportedRepresentation(id.into()));
         }
@@ -154,6 +152,47 @@ impl ProjectSession {
         Ok(registry
             .inspect(entry, &snapshot.bytes, self.limits())?
             .capabilities)
+    }
+
+    /// Open a seekable CAD document with Format Core's path and size checks.
+    /// Use the Format CAD reader for metadata-first loading and required-content verification.
+    pub fn open_cad_document(&self, id: &str) -> Result<File> {
+        self.require_cad_document(id)?;
+        Ok(self.storage.open_cad_document(id)?)
+    }
+
+    /// Verify required CAD content and invoke its explicitly registered owner validator.
+    pub fn validate_cad_document(&self, id: &str, registry: &CodecRegistry) -> Result<()> {
+        self.require_cad_document(id)?;
+        Ok(self.storage.validate_cad_document(id, registry)?)
+    }
+
+    fn document_entry(&self, id: &str) -> Result<&DocumentEntry> {
+        self.manifest()
+            .documents
+            .iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| Error::NotDocument(id.into()))
+    }
+
+    fn require_cad_document(&self, id: &str) -> Result<()> {
+        if self.manifest().is_cad_document(self.document_entry(id)?) {
+            Ok(())
+        } else {
+            Err(Error::UnsupportedRepresentation(id.into()))
+        }
+    }
+
+    pub(crate) fn inspect_cad_read_set(
+        &self,
+        id: &str,
+        basis: &ReadContext,
+        registry: &CodecRegistry,
+    ) -> Result<DocumentCapabilities> {
+        self.check_read_context(basis)?;
+        Ok(self
+            .storage
+            .inspect_cad_document_with_read_set(id, registry, basis.tokens())?)
     }
 
     pub fn open_asset(&self, id: &str) -> Result<File> {

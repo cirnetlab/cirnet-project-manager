@@ -6,6 +6,10 @@
 
 ### Added
 
+- Register Profile 1.1 CAD containers in CAD Models and keep legacy `.circad`
+  assets available for byte-preserving transfer or explicit same-ID promotion.
+- Inspect CAD with a seekable source, validate with owner codecs, and use
+  the existing revision, transaction, recovery and package workflows.
 - Add session-bound read contexts and owner-controlled document duplication.
 - Bind tree observations to session, resource, content and codec context.
 - Record bounded resource revisions and distinguish current artifact observations from history.

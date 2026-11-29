@@ -3,7 +3,7 @@ use super::TreeCodecContext;
 use super::{NodeId, ProjectTree, ResourceAvailability};
 use crate::{
     format::{DocumentEntry, Error, Resource, Result},
-    project::{EngineeringProject, ResourceCapability},
+    project::{DocumentRepresentation, EngineeringProject, ResourceCapability},
 };
 use std::collections::HashSet;
 
@@ -84,7 +84,8 @@ impl ProjectTree {
         };
         if resource_node.capability == ResourceCapability::Unsupported
             || resource_node.availability == ResourceAvailability::Missing
-            || (codec.is_some()
+            || ((codec.is_some()
+                || resource_node.representation == Some(DocumentRepresentation::CadContainer))
                 && !matches!(resource_node.capability, ResourceCapability::Inspected(capabilities)
                     if capabilities.structural_read && capabilities.domain_support))
         {

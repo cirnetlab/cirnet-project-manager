@@ -33,14 +33,16 @@ nội dung quan sát được khi có. Độ bền dữ liệu và quyền công
 bên sở hữu lưu trữ và dịch vụ tương ứng.
 
 Tài liệu `.cir3d` sở hữu việc bố trí và lắp ráp các mô hình được tham chiếu,
-gồm định danh instance, phép biến đổi, phân cấp, ràng buộc và revision mô
-hình cụ thể khi cần. Miền `.circad` tương lai sở hữu hình học và tham số có
-thể chỉnh sửa. Trong bản nền tảng, tệp `.circad` có thể được chuyển dưới
-dạng tài nguyên native giữ nguyên byte và được đánh dấu chưa hỗ trợ khả
-năng CAD.
+gồm định danh thể hiện, phép biến đổi, phân cấp, ràng buộc và revision mô
+hình cụ thể khi cần. Tài liệu `.circad` đã đăng ký lưu thiết kế CAD có thẩm
+quyền, gồm tham số, hình học và khớp nội bộ CAD. Bên sở hữu chuyên ngành
+cung cấp khả năng ghi và xác thực ngữ nghĩa. Project Manager xếp cả tài
+liệu CAD đã đăng ký và tài nguyên `.circad` cũ dạng opaque vào CAD Models.
+Format Core quản lý định danh đăng ký và xác minh ở cấp byte.
 
-Xem [bảng định tuyến quyền sở hữu của CIRNET Rules](https://github.com/cirnetlab/cirnet-rules/blob/master/vi/references/architecture-routing.md)
-và [đề xuất kiến trúc container CAD](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/vi/architecture/cad-container-proposal-v0.1.md).
+Xem [bảng định tuyến quyền sở hữu của CIRNET Rules](https://github.com/cirnetlab/cirnet-rules/blob/master/vi/references/architecture-routing.md),
+[kiến trúc container CAD](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/vi/architecture/cad-container-v1.0.md)
+và [vòng đời tài liệu CAD](../guides/lifecycle.md#vòng-đời-tài-liệu-cad).
 
 ## Công bố vòng đời và quan sát hiện thời
 
@@ -56,4 +58,4 @@ quan sát giữ nguyên. Quan sát không cấp quyền truy cập và không b�
 lưu giữ byte lịch sử.
 
 <!-- source: docs/en/architecture/ownership-v0.1.md -->
-<!-- source-sha256: ddaa34d804b3b24dbca80fdaa8a7363780745c4db4186436ff6ad14d6f5b6b0a -->
+<!-- source-sha256: ccf3a7b3e8b7dc12f78aad2124acadb3289204d6a48da442bb792dc2ff152449 -->

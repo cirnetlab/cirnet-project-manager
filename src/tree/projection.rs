@@ -1,7 +1,7 @@
 use super::{NodeId, ResourceAvailability, TreeFilter, TreeNode};
 #[cfg(feature = "native")]
 use crate::{
-    CommandOutcome, ReadContext,
+    CommandOutcome, ProjectSession, ReadContext,
     format::{CodecRegistry, transaction::PublicationStatus},
 };
 use crate::{
@@ -12,7 +12,10 @@ use crate::{
 use std::collections::HashSet;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(feature = "native")]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    io::Cursor,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// An immutable registry selection for tree observations. Select a new context when changing codecs.
 /// Its capabilities indicate container readability and available owner operations.
@@ -283,12 +286,14 @@ impl ProjectTree {
     ) -> Option<TreeNode<'a>> {
         let row = self.rows.get(id)?;
         let resource = project.graph().get(id)?;
-        let representation = EngineeringProject::representation(resource);
+        let representation = project.resource_representation(resource);
         let capability = match representation {
             DocumentRepresentation::UnsupportedCadContainer => ResourceCapability::Unsupported,
             DocumentRepresentation::NativeAsset => ResourceCapability::AssetBytes,
             DocumentRepresentation::ExternalLibrary => ResourceCapability::ExternalReference,
-            DocumentRepresentation::JsonEnvelope | DocumentRepresentation::LegacyCircuitGraph => {
+            DocumentRepresentation::JsonEnvelope
+            | DocumentRepresentation::LegacyCircuitGraph
+            | DocumentRepresentation::CadContainer => {
                 match row
                     .observed
                     .as_ref()
@@ -347,7 +352,7 @@ impl ProjectTree {
                 }
                 let resource = project.graph().get(id)?;
                 if filter.representation.is_some_and(|representation| {
-                    representation != EngineeringProject::representation(resource)
+                    representation != project.resource_representation(resource)
                 }) {
                     return None;
                 }
@@ -399,9 +404,10 @@ impl ProjectTree {
             || self.project_id != project.manifest().project_id
             || !project.graph().get(id).is_some_and(|resource| {
                 matches!(
-                    EngineeringProject::representation(resource),
+                    project.resource_representation(resource),
                     DocumentRepresentation::JsonEnvelope
                         | DocumentRepresentation::LegacyCircuitGraph
+                        | DocumentRepresentation::CadContainer
                 )
             })
         {
@@ -474,7 +480,7 @@ impl ProjectTree {
     ) -> Result<DocumentCapabilities> {
         let revision = self.current_read(project, basis, id)?;
         let Some(Resource::Document(entry)) = project.graph().get(id).filter(|resource| {
-            EngineeringProject::representation(*resource)
+            project.resource_representation(*resource)
                 != DocumentRepresentation::UnsupportedCadContainer
         }) else {
             return Err(Error::Validation(
@@ -487,10 +493,49 @@ impl ProjectTree {
             .ok_or_else(|| {
                 Error::Validation("a document snapshot is required for inspection".into())
             })?;
-        let capabilities = codec
-            .registry
-            .inspect(entry, &snapshot.bytes, project.limits())?
-            .capabilities;
+        let capabilities = if project.manifest().is_cad_document(entry) {
+            codec.registry.inspect_cad(
+                entry,
+                &mut Cursor::new(snapshot.bytes.as_slice()),
+                project.limits(),
+            )?
+        } else {
+            codec
+                .registry
+                .inspect(entry, &snapshot.bytes, project.limits())?
+                .capabilities
+        };
+        self.record_document_inspection(id, revision, codec, capabilities)?;
+        Ok(capabilities)
+    }
+
+    /// Observe a CAD container against this session's captured byte revision using bounded reads.
+    /// Capture only the resources needed for this observation with [ProjectSession::read_revisions].
+    #[cfg(feature = "native")]
+    pub fn observe_cad_document(
+        &mut self,
+        session: &ProjectSession,
+        basis: &ReadContext,
+        id: &str,
+        codec: &TreeCodecContext<'_>,
+    ) -> crate::Result<DocumentCapabilities> {
+        let project = session.view()?;
+        let revision = self.current_read(&project, basis, id)?;
+        let capabilities = session.inspect_cad_read_set(id, basis, codec.registry)?;
+        // Recovery can also invalidate observations while this session is immutably borrowed.
+        self.current_read(&project, basis, id)?;
+        self.record_document_inspection(id, revision, codec, capabilities)?;
+        Ok(capabilities)
+    }
+
+    #[cfg(feature = "native")]
+    fn record_document_inspection(
+        &mut self,
+        id: &str,
+        revision: &Digest,
+        codec: &TreeCodecContext<'_>,
+        capabilities: DocumentCapabilities,
+    ) -> Result<()> {
         let row = self
             .rows
             .get_mut(id)
@@ -501,7 +546,7 @@ impl ProjectTree {
         });
         row.availability = ResourceAvailability::Available;
         row.content_revision = Some(revision.clone());
-        Ok(capabilities)
+        Ok(())
     }
 
     #[cfg(feature = "native")]

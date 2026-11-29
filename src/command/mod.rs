@@ -6,8 +6,8 @@ pub use duplicate::{DuplicateRequest, DuplicateTransform};
 use crate::{
     Error, ProjectSession, ReadContext, Result, RevisionRef,
     format::{
-        AssetEntry, CodecRegistry, DocumentEntry, ExternalLibrary, Link, Manifest, ProjectPath,
-        Resource,
+        AssetEntry, CAD_MANIFEST_FORMAT_VERSION, CodecRegistry, DocumentEntry, ExternalLibrary,
+        Link, Manifest, ProjectPath, Resource,
         transaction::{ChangeSet, ResourceWrite, TransactionOutcome, WriteMode},
     },
 };
@@ -52,6 +52,11 @@ pub enum Command<'a> {
     },
     RegisterBatch {
         entries: Vec<Registration<'a>>,
+    },
+    /// Enable the CAD profile and register an existing verified CAD asset as a document.
+    /// Capture the asset revision. The resource ID, path and bytes are retained.
+    PromoteCadAsset {
+        entry: DocumentEntry,
     },
     RegisterLibrary {
         entry: ExternalLibrary,
@@ -158,6 +163,24 @@ pub(crate) fn prepare<'a>(
             )?;
         }
         Command::RegisterBatch { entries } => register(&mut changes, current, entries)?,
+        Command::PromoteCadAsset { mut entry } => {
+            if !entry.is_cad_container() {
+                return Err(Error::UnsupportedRepresentation(entry.id));
+            }
+            let index = current
+                .assets
+                .iter()
+                .position(|asset| asset.id == entry.id)
+                .ok_or_else(|| crate::format::Error::Missing(entry.id.clone()))?;
+            let mut next = current.clone();
+            let asset = next.assets.remove(index);
+            for (key, value) in asset.extensions {
+                entry.extensions.entry(key).or_insert(value);
+            }
+            next.format_version = CAD_MANIFEST_FORMAT_VERSION.into();
+            next.documents.push(entry);
+            changes.set_manifest(next);
+        }
         Command::RegisterLibrary { entry } => {
             let mut next = current.clone();
             next.libraries.push(entry);
@@ -165,7 +188,7 @@ pub(crate) fn prepare<'a>(
         }
         Command::SaveDocument { id, bytes } => {
             let entry = document(current, &id)?;
-            require_envelope_path(&entry.path, &id)?;
+            require_supported_document_path(current, entry)?;
             changes.write(ResourceWrite::new(
                 id,
                 entry.path.clone(),
@@ -186,13 +209,17 @@ pub(crate) fn prepare<'a>(
                 .ok_or_else(|| crate::format::Error::Missing(id.clone()))?;
             let mut next = current.clone();
             let bytes: Input<'a> = match resource {
-                Resource::Document(_) => {
-                    let snapshot = basis
-                        .document(&id)
-                        .ok_or_else(|| Error::MissingSnapshot(id.clone()))?;
+                Resource::Document(entry) => {
                     let index = document_index(&next, &id)?;
                     next.documents[index].path = path.clone();
-                    Box::new(Cursor::new(snapshot.bytes.as_slice()))
+                    if current.is_cad_document(entry) {
+                        Box::new(project.open_cad_document(&id)?)
+                    } else {
+                        let snapshot = basis
+                            .document(&id)
+                            .ok_or_else(|| Error::MissingSnapshot(id.clone()))?;
+                        Box::new(Cursor::new(snapshot.bytes.as_slice()))
+                    }
                 }
                 Resource::Asset(_) => {
                     let asset = next
@@ -281,7 +308,7 @@ fn register<'a>(
     for entry in entries {
         match entry {
             Registration::Document { entry, bytes } => {
-                require_envelope_path(&entry.path, &entry.id)?;
+                require_supported_document_path(current, &entry)?;
                 changes.write(ResourceWrite::new(
                     &entry.id,
                     entry.path.clone(),
@@ -324,6 +351,14 @@ fn links(manifest: &mut Manifest, owner: LinkOwner) -> Result<&mut Vec<Link>> {
             let index = document_index(manifest, &id)?;
             Ok(&mut manifest.documents[index].links)
         }
+    }
+}
+
+fn require_supported_document_path(manifest: &Manifest, entry: &DocumentEntry) -> Result<()> {
+    if manifest.is_cad_document(entry) {
+        Ok(())
+    } else {
+        require_envelope_path(&entry.path, &entry.id)
     }
 }
 

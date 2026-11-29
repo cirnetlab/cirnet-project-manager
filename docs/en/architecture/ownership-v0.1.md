@@ -34,12 +34,15 @@ and disclosure still follow their respective storage and service owners.
 
 A `.cir3d` document owns placement and assembly of referenced models, including
 instance identities, transforms, hierarchy, constraints and specific model
-revisions when required. The future `.circad` domain owns editable geometry
-and parameters. During this foundation a `.circad` file can travel as a
-byte-preserved native asset and appears with unsupported CAD capability.
+revisions when required. A registered `.circad` document stores the authoritative
+CAD design, including parameters, geometry and CAD-local joints. Its domain
+owner supplies authoring and semantic validation. Project Manager groups
+registered CAD documents and legacy opaque `.circad` assets under CAD Models.
+Registry identity and byte-level verification come from Format Core.
 
-See [CIRNET Rules ownership routing](https://github.com/cirnetlab/cirnet-rules/blob/master/en/references/architecture-routing.md)
-and the [CAD container architecture proposal](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/en/architecture/cad-container-proposal-v0.1.md).
+See [CIRNET Rules ownership routing](https://github.com/cirnetlab/cirnet-rules/blob/master/en/references/architecture-routing.md),
+[CAD container architecture](https://github.com/cirnetlab/cirnet-format-project/blob/master/docs/en/architecture/cad-container-v1.0.md)
+and the [CAD lifecycle](../guides/lifecycle.md#cad-document-lifecycle).
 
 ## Lifecycle publication and current observations
 

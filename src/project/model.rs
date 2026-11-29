@@ -75,7 +75,18 @@ impl<'a> EngineeringProject<'a> {
         self
     }
 
-    /// Classify the registered representation. Actual document capabilities require byte inspection.
+    /// Classify a resource using this view's manifest profile.
+    /// Actual document capabilities require byte inspection.
+    pub fn resource_representation(&self, resource: Resource<'_>) -> DocumentRepresentation {
+        if matches!(resource, Resource::Document(entry) if self.manifest.is_cad_document(entry)) {
+            DocumentRepresentation::CadContainer
+        } else {
+            Self::representation(resource)
+        }
+    }
+
+    /// Classify legacy registrations without a project profile.
+    /// Use [Self::resource_representation] for profile-aware classification.
     pub fn representation(resource: Resource<'_>) -> DocumentRepresentation {
         if resource.path().is_some_and(is_reserved_cad_path) {
             return DocumentRepresentation::UnsupportedCadContainer;
@@ -103,7 +114,9 @@ pub enum DocumentRepresentation {
     LegacyCircuitGraph,
     NativeAsset,
     ExternalLibrary,
-    /// The Foundation can retain these bytes as an asset. A CAD owner codec is still required.
+    /// An explicitly registered CAD document. Verify the container to determine capabilities.
+    CadContainer,
+    /// A legacy opaque CAD path. Its bytes can be retained through the existing asset lifecycle.
     UnsupportedCadContainer,
 }
 
