@@ -2,7 +2,7 @@
 
 Run from the repository root with the tracked Git pin and lockfile.
 Project Manager 0.1.0 selects Format Core `=0.2.0` at
-`1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` with dependency default features
+`fc3c22251601afb53a562e3da0055e389ca89676` with dependency default features
 disabled. The Manager's default `native` feature enables Format Core's
 `native` feature. `--no-default-features` selects the portable Manager.
 
@@ -51,6 +51,10 @@ artifact digests. The [Pre-CAD qualification report](../history/v0.1.0-precad-qu
 records the earlier local cross-Core candidate. Record each later Git-pinned
 pair and its observed checks in a separate verification record.
 
+The [final integration qualification](../history/v0.1.0-final-integration-qualification.md)
+records the local checks with the corrected Format Git pin. Review the
+separate CI and human acceptance gates in that record.
+
 ## Qualify a local Format candidate
 
 Keep the published Git pin and tracked lockfile while Format changes await
@@ -62,11 +66,6 @@ manifest, then run the native, portable, MSRV, WASM check and representative
 consumer against that overlay. Keep the local paths outside the tracked
 configuration. Record the source hashes, tested revisions and dependency
 identities in the qualification report.
-
-For the CAD migration validation correction, use this isolated path
-selection and verify the resolved source in both feature modes. Record
-the local candidate results separately from the CI evidence for the
-published baseline.
 
 After the exact Format source is approved and available on Git, update the
 pin and refresh the Manager lockfile with `cargo update -p cirnet-format-project`.

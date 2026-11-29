@@ -121,9 +121,12 @@ mod native {
             AssetEntry, CodecKey, CodecRegistration, CodecRegistry, Digest, Document, DocumentKind,
             EnvelopeVersion, Error, Link, MANIFEST_FORMAT_VERSION, Relationship, Resource,
             cad::{self, BlobRef, BlobSource, CadDesign, CadLimits, CadReader, CadSchema},
-            document::{CadCodecKey, CadCodecRegistration, CadReadSeek},
+            document::{CadCodecKey, CadCodecRegistration, CadMigration, CadReadSeek},
             package::Compression,
-            transaction::{PublicationStatus, RecoveryState},
+            transaction::{
+                ChangeSet, PublicationStatus, RecoveryRequirement, RecoveryState, ResourceWrite,
+                WriteMode,
+            },
         },
         tree::TreeCodecContext,
     };
@@ -138,12 +141,21 @@ mod native {
         br#"{"features":[{"id":"base","length":1.12345678901234567890}],"ownerData":{"unknown":true}}"#;
 
     fn container(limits: &Limits, document: &[u8], blob: &[u8]) -> Vec<u8> {
+        versioned_container(limits, &cad_entry().schema_version, document, blob)
+    }
+
+    fn versioned_container(
+        limits: &Limits,
+        version: &str,
+        document: &[u8],
+        blob: &[u8],
+    ) -> Vec<u8> {
         cad::write(
             Cursor::new(Vec::new()),
             CadDesign {
                 schema: &CadSchema {
                     format: SCHEMA_FORMAT.into(),
-                    version: cad_entry().schema_version,
+                    version: version.into(),
                 },
                 document,
                 blobs: &mut [BlobSource {
@@ -209,6 +221,106 @@ mod native {
         let basis = session.read_revisions(ids)?;
         let prepared = session.prepare(command, &basis)?;
         session.execute(prepared, registry)
+    }
+
+    #[test]
+    fn cad_migration_rejects_invalid_source_without_advancing_manager_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let limits = Limits::default();
+        let source = cad_entry();
+        let original = container(&limits, DESIGN, b"geometry fixture");
+        let mut manifest = Manifest::new("cad", "Migration fixture", vec!["mechanical".into()]);
+        manifest.format_version = CAD_MANIFEST_FORMAT_VERSION.into();
+        let mut session =
+            ProjectSession::create(temp.path().join("Lab.cirproj"), manifest, limits).unwrap();
+        perform(
+            &mut session,
+            Command::RegisterDocument {
+                entry: source.clone(),
+                bytes: Box::new(original.as_slice()),
+            },
+            &[],
+            &codecs(),
+        )
+        .unwrap();
+        let basis = session.read_revisions(&[&source.id]).unwrap();
+        let revision = session.revision().clone();
+        let manifest_revision = session.content_revision().clone();
+        let history_count = session.history().count();
+        let target = DocumentEntry {
+            schema_version: "design.2".into(),
+            path: ProjectPath::new("models/migrated.circad").unwrap(),
+            ..source.clone()
+        };
+        let proposed =
+            versioned_container(&limits, &target.schema_version, DESIGN, b"geometry fixture");
+        let key = |entry: &DocumentEntry| CadCodecKey {
+            container_version: cad::CONTAINER_VERSION.into(),
+            schema_format: SCHEMA_FORMAT.into(),
+            schema_version: entry.schema_version.clone(),
+        };
+        let mut registry = CodecRegistry::new();
+        registry
+            .register_cad(CadCodecRegistration {
+                key: key(&source),
+                validate: |_, input| {
+                    let candidate = CadReader::open(input, &CadLimits::default())?;
+                    assert_eq!(candidate.document_bytes(), Some(DESIGN));
+                    Err(Error::Validation("invalid CAD migration source".into()))
+                },
+                writable: false,
+                migratable: true,
+            })
+            .unwrap();
+        registry
+            .register_cad(CadCodecRegistration {
+                key: key(&target),
+                validate: |_, _| Ok(()),
+                writable: true,
+                migratable: false,
+            })
+            .unwrap();
+        registry
+            .register_cad_migration(CadMigration {
+                source: key(&source),
+                target: key(&target),
+                validate_transition: |_, _, _, _| Ok(()),
+            })
+            .unwrap();
+
+        let mut next = session.manifest().clone();
+        next.documents[0] = target.clone();
+        let mut changes = ChangeSet::new(manifest_revision.clone());
+        changes.set_manifest(next);
+        changes.write(ResourceWrite::new(
+            &source.id,
+            target.path.clone(),
+            WriteMode::Migrate,
+            proposed.as_slice(),
+        ));
+        let error = session
+            .apply_changes_report(changes, &basis, &registry)
+            .unwrap_err();
+        let ManagerError::Transaction(rejected) = error else {
+            panic!("expected a transaction rejection, got {error:?}");
+        };
+        assert!(
+            matches!(rejected.cause, Error::Validation(message) if message == "invalid CAD migration source")
+        );
+        assert_eq!(rejected.recovery, RecoveryRequirement::Clean);
+        assert_eq!(session.revision(), &revision);
+        assert_eq!(session.content_revision(), &manifest_revision);
+        assert_eq!(session.history().count(), history_count);
+        assert_eq!(
+            session.manifest().documents.as_slice(),
+            std::slice::from_ref(&source)
+        );
+        assert_eq!(session.inspect_recovery().unwrap(), RecoveryState::Clean);
+        assert_eq!(
+            fs::read(temp.path().join(source.path.as_path())).unwrap(),
+            original
+        );
+        assert!(!temp.path().join(target.path.as_path()).exists());
     }
 
     #[test]

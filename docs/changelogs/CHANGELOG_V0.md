@@ -21,10 +21,13 @@
 - Document the CAD migration validation contract and how to qualify the
   corrected Format candidate with an isolated dependency selection.
 
-- Pin Format Core 0.2.0 at `1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` for the CAD container APIs.
+- Pin Format Core 0.2.0 at `fc3c22251601afb53a562e3da0055e389ca89676` with CAD migration source validation.
 - Capture artifact reference digests without retaining document payloads.
 
 ### Fixed
+
+- Verify that rejecting an invalid CAD migration source preserves Manager
+  revisions, original bytes and recovery diagnostics.
 
 - Reject command contexts from identical working copies and invalidate stale tree observations.
 - Preserve typed publication warnings through project creation and package export.

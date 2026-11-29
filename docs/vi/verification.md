@@ -2,7 +2,7 @@
 
 Chạy từ thư mục gốc repository với revision Git được ghim và lockfile
 đang được theo dõi. Project Manager 0.1.0 chọn Format Core `=0.2.0` tại
-`1c2f973db3d4ff531f7c909414ed1742d8d6cfb3` và tắt các feature mặc định của
+`fc3c22251601afb53a562e3da0055e389ca89676` và tắt các feature mặc định của
 dependency. Feature `native` mặc định của Manager bật feature `native`
 của Format Core. `--no-default-features` chọn cấu hình portable của Manager.
 
@@ -52,6 +52,10 @@ ghi kết quả Windows và portable ban đầu, phân bố benchmark và digest
 ghi nhận ứng viên hai Core cục bộ trước đó. Với mỗi cặp được ghim qua Git
 sau này, ghi định danh và kết quả quan sát vào một hồ sơ kiểm chứng riêng.
 
+[Báo cáo kiểm chứng tích hợp cuối](../history/v0.1.0-final-integration-qualification.md)
+ghi các phép kiểm tra cục bộ với Git pin Format đã sửa. Báo cáo ghi riêng
+trạng thái CI và nghiệm thu của người phụ trách.
+
 ## Kiểm chứng ứng viên Format cục bộ
 
 Giữ revision Git đã công bố và lockfile đang theo dõi trong lúc thay đổi
@@ -63,13 +67,9 @@ MSRV, kiểm tra WASM và consumer đại diện với cấu hình đó. Để �
 bộ ngoài cấu hình qua Git. Ghi hash nguồn, revision và định danh dependency
 đã kiểm tra vào báo cáo kiểm chứng.
 
-Với bản sửa xác minh migration CAD, dùng cách chọn đường dẫn cô lập
-này và kiểm tra nguồn đã chọn ở cả hai cấu hình feature. Ghi kết quả
-ứng viên cục bộ tách biệt với bằng chứng CI của baseline đã công bố.
-
 Sau khi đúng mã Format được phê duyệt và có trên Git, cập nhật revision
 được ghim và làm mới lockfile Manager bằng `cargo update -p cirnet-format-project`.
 Rà soát diff của lockfile rồi lặp lại kiểm tra hai Core với revision Git đó.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 11c7514cbb28d921246e81f8bb7d43aefb61338faa23fdc16d4f386774e14059 -->
+<!-- source-sha256: bea67e72cdb43a500d4cc09b702f8372b1803246fe95a40b3adfc167e8fbb12d -->
