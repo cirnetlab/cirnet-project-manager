@@ -3,9 +3,9 @@ use crate::{
     ArtifactReference, Command, CommandOutcome, ContentRevision, Error, PreparedCommand, Result,
     RevisionRecord, RevisionRef, command,
     format::{
-        CodecRegistry, DocumentCapabilities, DocumentEntry, DocumentRead, Limits, Manifest,
-        Relationship, Resource, ResourceOwner, decode_document,
-        engineering::{EngineeringIndex, EngineeringSchema},
+        CodecRegistry, DocumentCapabilities, DocumentEntry, Limits, Manifest, Relationship,
+        Resource, ResourceOwner,
+        engineering::{CheckedEngineeringBytes, EngineeringIndex, EngineeringSchema},
         package::{
             self, Compression, PackageDestinationState, PackageProgress, PackagePublishError,
             VerifiedPackage,
@@ -299,13 +299,10 @@ impl ProjectSession {
                 let snapshot = read
                     .document(&entry.id)
                     .ok_or_else(|| Error::MissingSnapshot(entry.id.clone()))?;
-                if !matches!(
-                    decode_document(entry, &snapshot.bytes, limits)?,
-                    DocumentRead::Envelope(_)
-                ) {
+                let bytes = CheckedEngineeringBytes::new(&snapshot.bytes);
+                if engineering.observe_decoded(entry, bytes, limits)?.is_none() {
                     return Err(Error::UnsupportedRepresentation(entry.id.clone()));
                 }
-                engineering.observe(entry, &snapshot.bytes, limits)?;
             }
         }
         engineering.validate(&scope, limits, |resource| {

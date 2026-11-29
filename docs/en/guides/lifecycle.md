@@ -61,6 +61,9 @@ The context borrows the session manifest and owns a bounded read set. It
 provides exact SHA-256 tokens and buffered engineering documents. Related
 assets are hashed without buffering their payloads. Unknown representations
 remain available through the existing transport and inspection APIs.
+Context construction uses the same Format Core decode for the envelope and
+engineering facts. The index checks the document digest against the bounded
+read set and validates references against the selected manifest and revisions.
 
 For a coordinated library update, capture the library and affected documents
 with one read set. Prepare the corrected dependency digests, use fresh file

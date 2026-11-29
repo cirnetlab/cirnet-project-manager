@@ -60,6 +60,9 @@ thuật được chọn, các phụ thuộc cứng và sơ đồ được cụm 
 Ngữ cảnh mượn manifest của phiên và sở hữu tập đọc có giới hạn. API cung
 cấp SHA-256 chính xác và byte tài liệu kỹ thuật. Tài sản liên quan được
 băm theo luồng. Định dạng chưa hiểu vẫn dùng API đọc và vận chuyển hiện có.
+Cùng một lần giải mã của Format Core kiểm tra envelope và thu thập dữ kiện
+kỹ thuật. Chỉ mục đối chiếu digest tài liệu với tập đọc có giới hạn và
+kiểm chứng tham chiếu theo manifest và revision đã chọn.
 
 Để cập nhật thư viện cùng các tài liệu phụ thuộc, thu thập chúng trong một
 tập đọc. Cập nhật digest phụ thuộc, chọn đường dẫn mới cho từng tài liệu
@@ -174,4 +177,4 @@ dự án lịch sử. Dùng `duplicate_project` khi cần một bản khôi ph�
 định danh dự án mới.
 
 <!-- source: docs/en/guides/lifecycle.md -->
-<!-- source-sha256: daf9cefd44a6be4321251c62278339cff07c79cfa36422290cbc69d65261f27e -->
+<!-- source-sha256: bd5c84b913c6ac4cbd56eff6e075e04dfdf250f3cf256f9c5d0ad9e933a1c2bf -->
