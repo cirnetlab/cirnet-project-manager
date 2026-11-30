@@ -38,7 +38,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 [[package]]
 name = "cirnet-format-project"
 version = "0.2.0"
-source = "git+https://github.com/cirnetlab/cirnet-format-project.git?rev=ac2281a1af411ecb9a8478ba0bcc72f77da72399#ac2281a1af411ecb9a8478ba0bcc72f77da72399"
+source = "git+https://github.com/cirnetlab/cirnet-format-project.git?rev=9da9a3fdf37ba757b34146d81cc7c1666ec8bf87#9da9a3fdf37ba757b34146d81cc7c1666ec8bf87"
 dependencies = [
  "serde",
  "serde_json",

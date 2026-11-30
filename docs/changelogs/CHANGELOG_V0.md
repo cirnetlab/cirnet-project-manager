@@ -27,6 +27,7 @@
 
 ### Changed
 
+- Pin Format Core 0.2.0 to the frozen Foundation closure revision `9da9a3f`.
 - Document the CAD migration validation contract and how to qualify the
   corrected Format candidate with an isolated dependency selection.
 

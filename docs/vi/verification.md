@@ -2,7 +2,7 @@
 
 Chạy từ thư mục gốc repository với revision Git được ghim và lockfile
 đang được theo dõi. Project Manager 0.1.0 chọn Format Core `=0.2.0` tại
-`ac2281a1af411ecb9a8478ba0bcc72f77da72399` và tắt các feature mặc định của
+`9da9a3fdf37ba757b34146d81cc7c1666ec8bf87` và tắt các feature mặc định của
 dependency. Feature `native` mặc định của Manager bật feature `native`
 của Format Core. `--no-default-features` chọn cấu hình portable của Manager.
 
@@ -76,4 +76,4 @@ tác giả dùng đủ năm định dạng. Bài thứ hai kiểm tra xung độ
 ghi phối hợp, cập nhật cây, xác minh gói và khôi phục.
 
 <!-- source: docs/en/verification.md -->
-<!-- source-sha256: 68468f64c09268d52ebc9052594f6005e431daa0502c0082c80ab779876512cf -->
+<!-- source-sha256: e7bb3c395860732c0113dfd97af8176f7149f1a9973a27f22d50c2e8c7ebcdc8 -->
